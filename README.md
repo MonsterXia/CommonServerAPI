@@ -6,6 +6,8 @@
 - [Swagger UI](https://api.246801357.xyz/docs)
 - [OpenAPI JSON](https://api.246801357.xyz/openapi.json)
 
+参与开发和反馈问题请参阅[贡献指南](CONTRIBUTING.md)。涉及账号、凭证或访问权限的疑似漏洞，请按[安全政策](SECURITY.md)私密报告。
+
 ## 功能与技术栈
 
 | 模块 | 能力 |
