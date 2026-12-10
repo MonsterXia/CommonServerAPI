@@ -1,0 +1,27 @@
+name: 故障或无障碍反馈
+description: 报告接口、开发环境或文档使用中的问题。
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Issue 会公开显示。疑似漏洞请使用[私密报告渠道](https://github.com/MonsterXia/CommonServerAPI/security/advisories/new)。示例请使用虚构数据，并移除 Cookie、验证码、邮箱及上游凭证。
+  - type: textarea
+    id: behavior
+    attributes:
+      label: 预期与实际结果
+      description: 接口问题请注明请求方法、路径、HTTP 状态码及脱敏后的响应摘要。
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: 复现步骤
+      description: 描述出错前的操作。反馈无障碍问题时，请说明在哪一步失去焦点或反馈。
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: 版本与运行环境
+      description: 本地运行请填写提交号和 Node.js 版本，线上问题可提供发生时间及时区。

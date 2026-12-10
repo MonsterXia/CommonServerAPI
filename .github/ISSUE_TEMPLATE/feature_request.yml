@@ -1,0 +1,18 @@
+name: 功能建议
+description: 建议新增接口或改进现有使用流程。
+labels: [enhancement]
+body:
+  - type: textarea
+    id: use-case
+    attributes:
+      label: 使用场景
+      description: 你想完成什么任务？现有接口或文档在哪一步无法满足需要？
+    validations:
+      required: true
+  - type: textarea
+    id: outcome
+    attributes:
+      label: 期望结果
+      description: 可以用一个虚构的请求与响应示例，说明调用方希望获得什么结果。
+    validations:
+      required: true
