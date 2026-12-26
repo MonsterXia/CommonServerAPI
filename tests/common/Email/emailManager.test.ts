@@ -17,11 +17,6 @@ beforeEach(() => {
     database.sqlite.exec("INSERT INTO EmailDailyQuota(day,count) VALUES ('2000-01-01',100)");
     deliveries.length = 0;
     deliveryState.fail = false;
-    const data = new Map<string, string>();
-    global.KV = {
-        get: async (key: string) => data.get(key) ?? null,
-        put: async (key: string, value: string) => { data.set(key, value); },
-    } as unknown as KVNamespace;
 });
 
 it('starts a fresh quota on the next UTC day', async () => {
@@ -45,7 +40,7 @@ it('counts an ambiguous delivery and fails closed when the quota store is unavai
     await expect(manager.sendEmail('second@example.com', 'test', 'test')).rejects.toThrow();
     expect(deliveries).toEqual(['first@example.com']);
 });
-afterEach(() => { database.sqlite.close(); global.KV = undefined; vi.useRealTimers(); });
+afterEach(() => { database.sqlite.close(); vi.useRealTimers(); });
 
 it('enforces the shared daily quota across concurrent senders before delivery', async () => {
     const managers = [new EmailManager('synthetic', database.db), new EmailManager('synthetic', database.db)];

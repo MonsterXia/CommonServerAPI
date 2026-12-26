@@ -1,3 +1,5 @@
+import { gameOverview } from '@/openapi/schemas';
+import { normalizeGameOverview } from '@/service/game/hypergryph/skIsland/overview';
 import { expect, it } from 'vitest';
 import { normalizeArknightsDetails } from '@/service/game/hypergryph/skIsland/arknightsDetails';
 
@@ -161,4 +163,14 @@ it('keeps boss rush records without artwork and never infers unplayed or difficu
         { edition: '01', played: true, difficulty: 'SP', stageCode: 'TN-2' },
     ]);
     expect(items?.[3]?.artworkUrl).toBe('https://bbs.hycdn.cn/public/test.png');
+});
+
+it('keeps a malformed Boss Rush difficulty nullable and the entire overview valid', () => {
+    const overview = normalizeGameOverview({ appCode: 'arknights', uid: '1', gameId: '1', nickName: 'Doctor' }, {
+        status: { level: 1 },
+        bossRush: [{ id: 'act1bossrush', record: { played: true, difficulty: ['SP'] } }],
+    });
+    const rush = overview.sections?.find(s => s.key === 'arknightsBossRush');
+    expect(rush?.items[0].bossRush?.difficulty).toBeNull();
+    expect(gameOverview.safeParse(overview).success).toBe(true);
 });

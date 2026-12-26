@@ -25,3 +25,25 @@ describe('Glory Road official collection', () => {
     expect(r.tiers.every(t=>t.count===null)).toBe(true);
   });
 });
+
+it.each([0, 0.5, -1, NaN])('uses identical unknown tier counts for invalid level %s', level => {
+    const overview = normalizeGameOverview({ appCode: 'endfield', gameId: '1', uid: 'id', nickName: 'Operator' }, {
+        detail: { base: { level: 1 }, achieve: { achieveMedals: [medal('invalid', level, 2)] } },
+    });
+    const summary = overview.metrics.filter(m => m.key.startsWith('medalLevel')).map(m => m.current);
+    expect(summary).toEqual([null, null, null]);
+    expect(summary).toEqual(overview.gloryRoad?.tiers.map(t => t.count));
+});
+
+it.each([
+    { achieve: {}, summary: [], tiers: [null, null, null] },
+    { achieve: { achieveMedals: [] }, summary: [0, 0, 0], tiers: [0, 0, 0] },
+    { achieve: { achieveMedals: [{ achievementData: { id: 'unknown' } }] }, summary: [null, null, null], tiers: [null, null, null] },
+])('preserves missing and empty tier data for $achieve', ({ achieve, summary, tiers }) => {
+    const overview = normalizeGameOverview({ appCode: 'endfield', gameId: '1', uid: 'id', nickName: 'Operator' }, {
+        detail: { base: { level: 1 }, achieve },
+    });
+    expect(overview.metrics.filter(m => m.key.startsWith('medalLevel')).map(m => m.current)).toEqual(summary);
+    expect(overview.gloryRoad?.tiers.map(t => t.count)).toEqual(tiers);
+    expect(gameOverview.safeParse(overview).success).toBe(true);
+});

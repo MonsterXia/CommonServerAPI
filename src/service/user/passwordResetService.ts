@@ -5,6 +5,7 @@ import { validateEmail } from '@/common/validation/email';
 import { validatePasswordStrength } from '@/common/validation/password';
 import { generateVerificationCode, sha256Hash, sendVerificationEmail } from '@/common/service/verificationService';
 import VerificationTemplate from '@/common/Email/template/verificationTemplate';
+import { reserveChallenge } from '@/common/service/challengeStore';
 import { clearAuthCookie } from '@/lib/jwt';
 import { getJWTSecret } from '@/lib/jwtCore';
 import { buildStandardServerResponse as result } from '@/util/hono';
@@ -29,14 +30,14 @@ export async function sendPasswordResetCode(c: Context, data: unknown) {
     const now = Date.now();
     const code = generateVerificationCode();
     const hash = await codeHash(c, account.username, code);
-    const stored = await db.prepare(`INSERT INTO PasswordResetChallenge (username,email,codeHash,expiresAt,sentAt,attempts)
+    const stored = await reserveChallenge(db, 'PasswordResetChallenge', db.prepare(`INSERT INTO PasswordResetChallenge (username,email,codeHash,expiresAt,sentAt,attempts)
         VALUES (?,?,?,?,?,0) ON CONFLICT(username) DO UPDATE SET email=excluded.email,codeHash=excluded.codeHash,
         expiresAt=excluded.expiresAt,sentAt=excluded.sentAt,attempts=0 WHERE PasswordResetChallenge.expiresAt <= ?`)
-        .bind(account.username, account.email, hash, now + 300000, now, now).run();
-    if (!stored.meta.changes) return sent();
-    const mail = await sendVerificationEmail(account.email, 'Reset your password', VerificationTemplate({ code }));
+        .bind(account.username, account.email, hash, now + 300000, now, now), now);
+    if (!stored) return sent();
+    const mail = await sendVerificationEmail(c.env, account.email, 'Reset your password', VerificationTemplate({ code }));
     if (!mail.success) {
-        await db.prepare('DELETE FROM PasswordResetChallenge WHERE username = ? AND codeHash = ?').bind(account.username, hash).run();
+        await db.prepare('DELETE FROM PasswordResetChallenge WHERE username = ? AND codeHash = ? AND sentAt = ?').bind(account.username, hash, now).run();
         return result(false, 'Could not send verification email', null, null, 503);
     }
     return sent();
@@ -53,19 +54,24 @@ export async function resetPassword(c: Context, data: unknown) {
     const db = c.env.DB as D1Database;
     const now = Date.now();
     const hash = await codeHash(c, account.username, input.code);
-    const challenge = await db.prepare(`SELECT codeHash FROM PasswordResetChallenge WHERE username=? AND email=? AND expiresAt>? AND attempts<5`)
-        .bind(account.username, account.email, now).first<{ codeHash: string }>();
+    const challenge = await db.prepare(`SELECT codeHash,sentAt FROM PasswordResetChallenge WHERE username=? AND email=? AND expiresAt>? AND attempts<5`)
+        .bind(account.username, account.email, now).first<{ codeHash: string; sentAt: number }>();
     if (!challenge || challenge.codeHash !== hash) {
-        await db.prepare('UPDATE PasswordResetChallenge SET attempts=MIN(attempts+1,5) WHERE username=? AND email=?').bind(account.username, account.email).run();
+        if (challenge) {
+            await db.prepare(`UPDATE PasswordResetChallenge SET attempts=attempts+1
+                WHERE username=? AND email=? AND codeHash=? AND sentAt=? AND expiresAt>? AND attempts<5`)
+                .bind(account.username, account.email, challenge.codeHash, challenge.sentAt, Date.now()).run();
+        }
         return result(false, 'Invalid or expired verification code', null, null, 400);
     }
     const password = await bcrypt.hash(input.password, bcryptSaltRounds);
     // D1 batch is transactional: only one submission can consume the challenge.
     const results = await db.batch([
         db.prepare(`UPDATE User SET password=?,sessionVersion=sessionVersion+1,updatedAt=CURRENT_TIMESTAMP WHERE username=? AND email=?
-            AND EXISTS(SELECT 1 FROM PasswordResetChallenge WHERE username=? AND email=? AND codeHash=? AND expiresAt>? AND attempts<5)`)
-            .bind(password, account.username, account.email, account.username, account.email, hash, Date.now()),
-        db.prepare('DELETE FROM PasswordResetChallenge WHERE username=? AND codeHash=?').bind(account.username, hash),
+            AND EXISTS(SELECT 1 FROM PasswordResetChallenge WHERE username=? AND email=? AND codeHash=? AND sentAt=? AND expiresAt>? AND attempts<5)`)
+            .bind(password, account.username, account.email, account.username, account.email, hash, challenge.sentAt, Date.now()),
+        db.prepare('DELETE FROM PasswordResetChallenge WHERE username=? AND codeHash=? AND sentAt=? AND changes()=1')
+            .bind(account.username, hash, challenge.sentAt),
     ]);
     if (!results[0].meta.changes) return result(false, 'Invalid or expired verification code', null, null, 400);
     clearAuthCookie(c);

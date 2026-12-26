@@ -4,6 +4,10 @@
  */
 import { getEmailManager } from '@/lib/emailManager';
 import { getKV } from '@/lib/KV';
+import type { Bindings } from '@/index';
+
+type StorageEnv = Pick<Bindings, 'KV'>;
+type MailEnv = Pick<Bindings, 'DB' | 'RESEND_API_KEY'>;
 
 export interface VerificationCodeConfig {
     /** KV key prefix for the verification code */
@@ -90,9 +94,8 @@ export const constantTimeEquals = (left: string, right: string): boolean => {
  * @param key - KV key
  * @returns Whether the code exists
  */
-export const checkVerificationCodeExists = async (key: string): Promise<boolean> => {
-    const KV = getKV();
-    if (!KV) return false;
+export const checkVerificationCodeExists = async (env: StorageEnv, key: string): Promise<boolean> => {
+    const KV = getKV(env);
     const existing = await KV.get(key);
     return existing !== null;
 };
@@ -104,14 +107,12 @@ export const checkVerificationCodeExists = async (key: string): Promise<boolean>
  * @param ttlSeconds - TTL in seconds
  */
 export const storeVerificationCode = async (
+    env: StorageEnv,
     key: string,
     code: string,
     ttlSeconds: number
 ): Promise<void> => {
-    const KV = getKV();
-    if (!KV) {
-        throw new Error('KV storage is not available');
-    }
+    const KV = getKV(env);
     await KV.put(key, code, { expirationTtl: ttlSeconds });
 };
 
@@ -120,9 +121,8 @@ export const storeVerificationCode = async (
  * @param key - KV key
  * @returns Stored code or null
  */
-export const getVerificationCode = async (key: string): Promise<string | null> => {
-    const KV = getKV();
-    if (!KV) return null;
+export const getVerificationCode = async (env: StorageEnv, key: string): Promise<string | null> => {
+    const KV = getKV(env);
     return KV.get(key);
 };
 
@@ -130,9 +130,8 @@ export const getVerificationCode = async (key: string): Promise<string | null> =
  * Delete verification code from KV
  * @param key - KV key
  */
-export const deleteVerificationCode = async (key: string): Promise<void> => {
-    const KV = getKV();
-    if (!KV) return;
+export const deleteVerificationCode = async (env: StorageEnv, key: string): Promise<void> => {
+    const KV = getKV(env);
     await KV.delete(key);
 };
 
@@ -144,28 +143,18 @@ export const deleteVerificationCode = async (key: string): Promise<void> => {
  * @returns Result with success status
  */
 export const sendVerificationEmail = async (
+    env: MailEnv,
     email: string,
     subject: string,
     template: React.ReactNode
 ): Promise<SendVerificationCodeResult> => {
     try {
-        const emailManager = getEmailManager();
-        const result = await emailManager.sendEmail(email, subject, template);
-
-        if (result.error !== null) {
-            return {
-                success: false,
-                error: result.error instanceof Error ? result.error.message : 'Unknown error while sending email'
-            };
-        }
-
-        return { success: true };
-    } catch (error) {
-        return {
-            success: false,
-            error: error instanceof Error ? error.message : 'Failed to send email'
-        };
+        const result = await getEmailManager(env).sendEmail(email, subject, template);
+        if (result.error === null) return { success: true };
+    } catch {
+        // Mail provider and database diagnostics must not become client messages.
     }
+    return { success: false, error: 'Failed to send verification email' };
 };
 
 /**
@@ -175,6 +164,7 @@ export const sendVerificationEmail = async (
  * @returns Result with success status and the generated code
  */
 export const generateAndSendVerificationCode = async (
+    env: StorageEnv & MailEnv,
     email: string,
     config: VerificationCodeConfig
 ): Promise<SendVerificationCodeResult & { code?: string }> => {
@@ -182,7 +172,7 @@ export const generateAndSendVerificationCode = async (
     const key = `${config.keyPrefix}${email}`;
 
     // Check if code already exists
-    const exists = await checkVerificationCodeExists(key);
+    const exists = await checkVerificationCodeExists(env, key);
     if (exists) {
         return {
             success: false,
@@ -191,15 +181,15 @@ export const generateAndSendVerificationCode = async (
     }
 
     // Store the code
-    await storeVerificationCode(key, code, config.ttlSeconds);
+    await storeVerificationCode(env, key, code, config.ttlSeconds);
 
     // Send the email
     const template = config.emailTemplate(code);
-    const sendResult = await sendVerificationEmail(email, config.emailSubject, template);
+    const sendResult = await sendVerificationEmail(env, email, config.emailSubject, template);
 
     if (!sendResult.success) {
         // Clean up the stored code if email fails
-        await deleteVerificationCode(key);
+        await deleteVerificationCode(env, key);
         return sendResult;
     }
 
@@ -214,12 +204,13 @@ export const generateAndSendVerificationCode = async (
  * @returns Whether the code is valid
  */
 export const verifySubmittedCode = async (
+    env: StorageEnv,
     email: string,
     submittedCode: string,
     keyPrefix: string
 ): Promise<boolean> => {
     const key = `${keyPrefix}${email}`;
-    const storedCode = await getVerificationCode(key);
+    const storedCode = await getVerificationCode(env, key);
 
     if (!storedCode) {
         return false;
@@ -236,12 +227,13 @@ export const verifySubmittedCode = async (
  * @returns Whether the token is valid
  */
 export const verifySubmittedToken = async (
+    env: StorageEnv,
     email: string,
     submittedToken: string,
     keyPrefix: string
 ): Promise<boolean> => {
     const key = `${keyPrefix}${email}`;
-    const storedHash = await getVerificationCode(key);
+    const storedHash = await getVerificationCode(env, key);
 
     if (!storedHash) {
         return false;

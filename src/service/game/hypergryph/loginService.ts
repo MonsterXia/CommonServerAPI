@@ -1,3 +1,4 @@
+import { hypergryphIdentity, upstreamCredential } from '@/openapi/schemas';
 import {
     hypergryphGrantOAuthTokenAPI,
     hypergryphSendPhoneCodeAPI,
@@ -126,7 +127,7 @@ export const getHypergryphOauthTokenParser = (data: any): StandardServerResult<H
 export const fetchHypergryphPhoneCode = async (data: HypergryphSendPhoneCodePayload): Promise<StandardServerResult<string | null>> => {
     try {
         const res = await hypergryphSendPhoneCodeAPI(data);
-        if (res.status === 0) {
+        if (res.status === 0 && typeof res.msg === 'string') {
             return buildStandardServerResponse(
                 true,
                 'Fetch phone code successfully',
@@ -139,7 +140,7 @@ export const fetchHypergryphPhoneCode = async (data: HypergryphSendPhoneCodePayl
                 false,
                 'Failed to fetch phone code',
                 null,
-                res.msg,
+                'Upstream request failed',
                 businessStatusCode.INTERNAL_SERVER_ERROR
             );
         }
@@ -161,7 +162,7 @@ export const fetchHypergryphTokenByPhoneCode = async (data: HypergryphTokenByPho
             return buildStandardServerResponse(
                 true,
                 'Fetch token by phone code successfully',
-                res.data.token,
+                upstreamCredential.parse(res.data.token),
                 null,
                 businessStatusCode.OK
             );
@@ -170,7 +171,7 @@ export const fetchHypergryphTokenByPhoneCode = async (data: HypergryphTokenByPho
                 false,
                 'Failed to fetch token by phone code',
                 null,
-                res.msg,
+                'Upstream request failed',
                 businessStatusCode.INTERNAL_SERVER_ERROR
             );
         }
@@ -192,7 +193,7 @@ export const fetchHypergryphTokenByPassword = async (data: HypergryphTokenByPass
             return buildStandardServerResponse(
                 true,
                 'Fetch token by password successfully',
-                res.data.token,
+                upstreamCredential.parse(res.data.token),
                 null,
                 businessStatusCode.OK
             );
@@ -201,7 +202,7 @@ export const fetchHypergryphTokenByPassword = async (data: HypergryphTokenByPass
                 false,
                 'Failed to fetch token by password',
                 null,
-                res.msg,
+                'Upstream request failed',
                 businessStatusCode.INTERNAL_SERVER_ERROR
             );
         }
@@ -223,7 +224,7 @@ export const fetchHypergryphTokenValidate = async (params: HypergryphTokenValida
             return buildStandardServerResponse(
                 true,
                 'Token validate successfully',
-                res.data,
+                hypergryphIdentity.parse(res.data),
                 null,
                 businessStatusCode.OK
             );
@@ -232,7 +233,7 @@ export const fetchHypergryphTokenValidate = async (params: HypergryphTokenValida
                 false,
                 'Failed to validate token',
                 null,
-                res.msg,
+                'Upstream request failed',
                 businessStatusCode.INTERNAL_SERVER_ERROR
             )
         }
@@ -254,7 +255,7 @@ export const fetchHypergryphOauthToken = async (data: HypergryphGrantOAuthTokenR
             return buildStandardServerResponse(
                 true,
                 'Fetch Hypergryph skLand Oauth Token successfully',
-                res.data.code,
+                upstreamCredential.parse(res.data.code),
                 null,
                 businessStatusCode.OK
             );
@@ -263,7 +264,7 @@ export const fetchHypergryphOauthToken = async (data: HypergryphGrantOAuthTokenR
                 false,
                 'Failed to fetch Hypergryph skLand Oauth Token',
                 null,
-                res.msg,
+                'Upstream request failed',
                 businessStatusCode.INTERNAL_SERVER_ERROR
             );
         }

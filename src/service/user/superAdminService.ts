@@ -1,6 +1,5 @@
 import { Context } from "hono";
 import { StandardServerResult } from "@/model/util/hono";
-import { checkUsernameExistService } from "./userService";
 import { buildStandardServerResponse, businessStatusCode } from "@/util/hono";
 import { getPrismaClient } from "@/lib/prisma";
 import { SetSuperAdminRequestPayload } from "@/model/user/superAdmin";
@@ -29,40 +28,15 @@ export const setAdminParser = (data: any): StandardServerResult<SetSuperAdminReq
 export const setAdminService = async (c: Context, data: SetSuperAdminRequestPayload): Promise<StandardServerResult<null>> => {
     try {
         const { username } = data;
-        const exist = await checkUsernameExistService(c, username);
-        if (!exist.success) {
+        const { count } = await getPrismaClient(c.env).user.updateMany({
+            where: { username },
+            data: { isAdmin: true },
+        });
+        if (!count) {
             return buildStandardServerResponse(
-                false,
-                'User does not exist',
-                null,
-                null,
-                businessStatusCode.NOT_FOUND
+                false, 'User not found', null, null, businessStatusCode.NOT_FOUND
             );
         }
-
-        const foundUser = await getPrismaClient().user.findUnique({
-            where: {
-                username
-            }
-        })
-
-        foundUser!.isAdmin = true;
-        const updatedUser = await getPrismaClient().user.update({
-            where: {
-                username
-            },
-            data: foundUser!
-        })
-        if (!updatedUser) {
-            return buildStandardServerResponse(
-                false,
-                'Failed to set admin status',
-                null,
-                null,
-                businessStatusCode.INTERNAL_SERVER_ERROR
-            );
-        }
-        // Simulate setting admin status for the user
         return buildStandardServerResponse(
             true,
             'Admin status set successfully',
@@ -70,7 +44,7 @@ export const setAdminService = async (c: Context, data: SetSuperAdminRequestPayl
             null,
             businessStatusCode.OK
         );
-    } catch (error) {
+    } catch {
         return buildStandardServerResponse(
             false,
             'Error setting admin status',

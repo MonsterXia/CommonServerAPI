@@ -6,10 +6,16 @@ import { fetchSkLandCred, fetchSkLandGameAccounts } from './skIsland/loginServic
 import { skLandCheckInCore } from './skIsland/checkIn';
 import { fetchSkLandProfileAPI, fetchSkLandWarEchoesAPI, fetchSkLandMonolithAPI } from '@/common/API/skLand';
 import { normalizeGameOverview } from './skIsland/overview';
+import type { SKLandGameAccount } from '@/model/game/hypergraph/skIsland/user';
+
+type RoleSelector = Pick<SKLandGameAccount, 'appCode' | 'uid' | 'gameId'>;
+function findOwnedRole(games: SKLandGameAccount[], role: RoleSelector) {
+    return games.find(game => game.appCode === role.appCode && game.uid === role.uid && game.gameId === role.gameId);
+}
 
 const publicAccount = { phone: true, userId: true, createdAt: true, updatedAt: true } as const;
 async function owner(c: Context) {
-    return getPrismaClient().user.findUnique({ where: { username: c.get('user').username }, select: { id: true } });
+    return getPrismaClient(c.env).user.findUnique({ where: { username: c.get('user').username }, select: { id: true } });
 }
 export async function bindHypergryphAccount(c: Context, data: unknown) {
     if (!data || typeof data !== 'object') return result(false, 'Invalid account request', null, null, 400);
@@ -21,7 +27,7 @@ export async function bindHypergryphAccount(c: Context, data: unknown) {
     }
     const user = await owner(c);
     if (!user) return result(false, 'User not found', null, null, 404);
-    const db = getPrismaClient();
+    const db = getPrismaClient(c.env);
     const current = await db.hypergryphAccount.findUnique({ where: { userId: user.id } });
     if (current && current.phone !== input.phone) return result(false, 'Unbind the current account first', null, null, 409);
     const existing = await db.hypergryphAccount.findUnique({ where: { phone: input.phone } });
@@ -43,13 +49,13 @@ export async function bindHypergryphAccount(c: Context, data: unknown) {
 export async function unbindHypergryphAccount(c: Context) {
     const user = await owner(c);
     if (!user) return result(false, 'User not found', null, null, 404);
-    await getPrismaClient().hypergryphAccount.deleteMany({ where: { userId: user.id } });
+    await getPrismaClient(c.env).hypergryphAccount.deleteMany({ where: { userId: user.id } });
     return result(true, 'Account unbound', null, null, 200);
 }
 async function getBoundGameContext(c: Context) {
     const user = await owner(c);
     if (!user) return result(false, 'User not found', null, null, 404);
-    const account = await getPrismaClient().hypergryphAccount.findUnique({ where: { userId: user.id } });
+    const account = await getPrismaClient(c.env).hypergryphAccount.findUnique({ where: { userId: user.id } });
     if (!account) return result(false, 'Bind a Hypergryph account first', null, null, 409);
     const oauth = await fetchHypergryphOauthToken({ token: account.token });
     if (!oauth.success || !oauth.data) return result(false, 'Hypergryph session expired; sign in to the linked account again', null, null, 502);
@@ -59,12 +65,12 @@ async function getBoundGameContext(c: Context) {
     if (!games.success || !games.data) return result(false, 'Could not load game accounts', null, null, 502);
     return result(true, 'Game context loaded', { cred: cred.data, games: games.data }, null, 200);
 }
-export async function getBoundGames(c: Context, checkIn = false, roles?: { appCode: string; uid: string; gameId: string }[]) {
+export async function getBoundGames(c: Context, checkIn = false, roles?: RoleSelector[]) {
     const context = await getBoundGameContext(c);
     if (!context.success || !context.data) return result(false, context.message, null, context.error, context.httpStatus);
     if (!checkIn) return result(true, 'Get game accounts successfully', context.data.games, null, 200);
     const { cred, games: ownedGames } = context.data;
-    const games = roles ? roles.map(role => ownedGames.find(game => game.appCode === role.appCode && game.uid === role.uid && game.gameId === role.gameId)) : ownedGames;
+    const games = roles ? roles.map(role => findOwnedRole(ownedGames, role)) : ownedGames;
     if (games.some(game => !game)) return result(false, 'Game account is not linked to this user', null, null, 403);
     return skLandCheckInCore(cred, games.filter(game => game !== undefined));
 }
@@ -74,7 +80,7 @@ export async function getBoundGameOverview(c: Context, query: Record<string, str
         return result(false, 'Invalid game account', null, null, 400);
     const context = await getBoundGameContext(c);
     if (!context.success || !context.data) return result(false, context.message, null, context.error, context.httpStatus);
-    const account = context.data.games.find(game => game.appCode === appCode && String(game.uid) === uid && String(game.gameId) === gameId);
+    const account = findOwnedRole(context.data.games, { appCode, uid, gameId });
     if (!account) return result(false, 'Game account is not linked to this user', null, null, 403);
     try {
         const [profile, extra, monolith] = await Promise.all([

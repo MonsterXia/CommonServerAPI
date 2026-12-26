@@ -29,3 +29,12 @@ describe('War Echoes nested records',()=>{
     expect(normalizeWarEchoes({warEchoesFull:{seasons:[],achieves:[{}]}})!.honors![0].acquired).toBeNull();
   });
 });
+
+it('does not infer a historical team member from an avatar shared with an unnamed profile', () => {
+    const result = normalizeWarEchoes({
+        chars: [{ charData: { name: 'Named operator', avatarSqUrl: avatar } }, { charData: { avatarRtUrl: avatar } }],
+        warEchoesFull: { seasons: [season] },
+    })!;
+    const difficulty = result.seasons[0].weeks![0].stages![0].difficulties![0];
+    expect(difficulty.record?.team?.[0]).toMatchObject({ name: null, avatarUrl: avatar, level: 30 });
+});

@@ -1,4 +1,4 @@
-import { expect, it } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
 import { request } from '@/common/gateway/axiosClient';
 
 // Workers rejects explicit browser cache modes such as "default" before dispatch.
@@ -30,4 +30,28 @@ it.each(['get', 'post'] as const)('dispatches %s through the Workers-compatible 
     });
     expect(response.status).toBe(200);
     expect(response.data).toEqual({ method: method.toUpperCase(), body: method === 'post' ? { type: 2 } : null });
+});
+
+afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+});
+
+it.each([
+    { options: {}, deadline: 12_000 },
+    { options: { timeout: 20_000 }, deadline: 20_000 },
+])('aborts stalled upstream fetches after $deadline ms', async ({ options, deadline }) => {
+    vi.useFakeTimers();
+    let signal: AbortSignal | undefined;
+    vi.stubGlobal('fetch', (req: Request) => new Promise<Response>((_, reject) => {
+        signal = req.signal;
+        req.signal.addEventListener('abort', () => reject(req.signal.reason), { once: true });
+    }));
+    const response = request.get('https://example.invalid/', options);
+    const assertion = expect(response).rejects.toMatchObject({ code: 'ETIMEDOUT' });
+    await vi.advanceTimersByTimeAsync(deadline - 1);
+    expect(signal?.aborted).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    await assertion;
+    expect(signal?.aborted).toBe(true);
 });

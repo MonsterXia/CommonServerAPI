@@ -20,13 +20,10 @@ account.openapi(accountRoutes.bind, async c => buildContextJson(c, await bindHyp
 account.openapi(accountRoutes.unbind, async c => buildContextJson(c, await unbindHypergryphAccount(c)));
 account.openapi(accountRoutes.games, async c => buildContextJson(c, await getBoundGames(c)));
 account.openapi(accountRoutes.overview, async c => {
-    c.header('Cache-Control', 'private, no-store');
     return buildContextJson(c, await getBoundGameOverview(c, c.req.query()));
 });
 account.openapi({ ...accountRoutes.checkIn, middleware: [checkInSelectionLimit] }, async c => {
-    c.header('Cache-Control', 'private, no-store');
-    if (!(c.req.header('content-type') ?? '').toLowerCase().includes('application/json') && (await c.req.text()).length) return buildErrorContextJson(c, 'JSON content type required', null, 415);
-    const input = await c.req.json().catch(() => undefined);
-    return buildContextJson(c, await getBoundGames(c, true, input?.roles));
+    const input = c.req.valid('json');
+    return buildContextJson(c, await getBoundGames(c, true, input.roles));
 });
 export default account;

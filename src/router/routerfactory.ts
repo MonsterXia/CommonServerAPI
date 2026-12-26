@@ -4,6 +4,14 @@ import type { Context } from 'hono';
 import type { Bindings } from '@/index';
 import { buildErrorContextJson } from '@/util/hono';
 
+const publicRequestErrors: Partial<Record<number, string>> = {
+    400: 'Invalid JSON',
+    401: 'Unauthorized',
+    403: 'Forbidden',
+    413: 'Request body too large',
+    415: 'Unsupported Media Type',
+};
+
 export function handleRouteError(
     error: Error,
     c: Context,
@@ -13,7 +21,7 @@ export function handleRouteError(
     if (error instanceof HTTPException && error.status < 500) {
         return buildErrorContextJson(
             c,
-            error.status === 400 ? 'Invalid JSON' : error.message,
+            publicRequestErrors[error.status] ?? 'Request failed',
             null,
             error.status,
         );
@@ -31,7 +39,9 @@ export const createNewRouter = () => {
                     'Invalid request',
                     result.error.issues
                         .slice(0, 5)
-                        .map((issue) => `${issue.path.join('.') || 'body'}: ${issue.message}`.slice(0, 200))
+                        .map((issue) => issue.code === 'unrecognized_keys'
+                            ? 'Unexpected request field'
+                            : `${issue.path.join('.') || 'body'}: ${issue.message}`.slice(0, 200))
                         .join('; '),
                     400,
                 );

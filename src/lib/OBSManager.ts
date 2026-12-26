@@ -1,21 +1,4 @@
-import OBSManager from "@/common/OBS/OBSManager";
-import { Bindings } from "..";
+import OBSManager from '@/common/OBS/OBSManager';
+import type { Bindings } from '@/index';
 
-declare global {
-  var OBSManager: OBSManager | undefined
-}
-
-export const initOBSManager = (env: Bindings) => {
-    if (!global.OBSManager) {
-        console.log('☁️  Initializing OBS Manager...');
-        global.OBSManager = new OBSManager(env);
-    }
-}
-
-export const getOBSManager = () => {
-    if (!global.OBSManager) {
-        throw new Error("OBSManager is not initialized");
-    }
-    return global.OBSManager;
-}
-
+export const getOBSManager = (env: Pick<Bindings, 'OBS'>) => new OBSManager(env);

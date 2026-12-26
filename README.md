@@ -19,7 +19,7 @@
 | 手动签到 | 全部或指定角色签到、逐角色结果、奖励与可重试错误信息 |
 | 接口文档 | OpenAPI 3.0.3、Swagger UI、Zod 请求校验与契约测试 |
 
-运行时使用 Workers；数据库为 D1，通过 Prisma D1 adapter 访问，保存注册 / 密码重置挑战与邮件日额度；KV 保存 Post 待验证注册及旧验证流程的临时数据，R2 提供对象存储封装，邮件使用 Resend / React Email，测试使用 Vitest。
+运行时使用 Workers。D1 保存业务数据、普通用户与 Post 管理员注册挑战、密码重置挑战和邮件日额度。Prisma Client 按请求携带的 D1 绑定复用，KV、R2 和邮件服务使用本次请求的绑定。邮件使用 Resend / React Email，测试使用 Vitest。
 
 当前没有定时签到任务。Workflow 仅包含初始步骤，超管路由尚未挂载；终末地概览由统一账号接口提供，没有独立的角色技能 / 装备详情接口。
 
@@ -27,7 +27,7 @@
 
 ### 1. 准备环境与依赖
 
-使用 Node.js 24 和 npm。当前锁文件中的 Prisma 支持 Node `^22.12` / `>=24` 等版本，Wrangler 要求 Node 22 及以上；选择 Node 24 也可避免旧版 Node 的 `node:sqlite` 开关问题。
+使用 Node.js 24 和 npm，与 CI 保持一致。当前锁文件的 Wrangler 要求 Node 22.19 或更高版本。
 
 在仓库根目录执行：
 
@@ -45,11 +45,13 @@ JWT_SECRET="replace-with-a-long-random-development-secret"
 RESEND_API_KEY="replace-with-your-resend-api-key"
 ```
 
-`JWT_SECRET` 用于会话签名、注册和密码重置验证码哈希。邮件服务在首个请求时初始化，因此也需要提供 `RESEND_API_KEY`；实际发送邮件还需使用已在 Resend 验证的发件域名，发件地址配置见 [email.ts](src/common/config/email.ts)。
+`JWT_SECRET` 用于会话签名、注册和密码重置验证码哈希。邮件服务在需要发信时读取当前请求的 `RESEND_API_KEY`。实际发送邮件还需使用已在 Resend 验证的发件域名，发件地址配置见 [email.ts](src/common/config/email.ts)。
 
 本地秘密变量放在 `.dev.vars` 或 `.env` 中，两者选其一；存在 `.dev.vars` 时，Wrangler 不会把 `.env` 中的值加载到本地 Worker 的 `env`。这些文件已被 Git 忽略。详见 [Cloudflare 本地变量说明](https://developers.cloudflare.com/workers/local-development/environment-variables/)。
 
 ### 3. 初始化本地数据库并启动
+
+以下命令适用于新库。已有数据请先按[旧库升级指南](docs/database-upgrade.md)完成备份、邮箱预检和旧绑定核对。
 
 ```bash
 npx wrangler d1 migrations apply common-server-db --local
@@ -79,7 +81,7 @@ npm run dev
 | 名称 | 类型 | 用途 |
 | --- | --- | --- |
 | `DB` | D1 | 数据库 `common-server-db` |
-| `KV` | KV Namespace | Post 待验证注册、旧验证流程的临时数据 |
+| `KV` | KV Namespace | 旧验证流程的临时数据 |
 | `OBS` | R2 Bucket | 对象存储，当前桶名为 `common-server-r2` |
 | `COMMON_SERVER_API` | Workflow | 对应导出的 `CommonServerAPI` 类 |
 | `APP_ENV` | 普通变量 | `production` / `development`，影响来源策略和前端链接 |
@@ -90,7 +92,7 @@ npm run dev
 
 部署到自己的 Cloudflare 账号时，需要将 D1、KV、R2 的资源标识及名称替换为自己的配置；修改数据库名后也应调整命令中的 `common-server-db`。
 
-修改绑定后运行 `npm run cf-typegen`（即 `wrangler types`），同时检查手写 `Bindings`。当前 Workflow 配置名为 `COMMON_SERVER_API`，手写类型却是 `CommonServerAPI`，接入该绑定前需处理这一差异。
+修改绑定后运行 `npm run cf-typegen`（即 `wrangler types`），同时检查手写 `Bindings`。Workflow 绑定名为 `COMMON_SERVER_API`，导出类名为 `CommonServerAPI`。
 
 ### 邮件额度与日志
 
@@ -131,7 +133,9 @@ Swagger 使用同源 API：先调用登录接口建立 Cookie，再调用受保�
 
 密码重置使用专用接口，不使用旧 `/email/verify` 的 `reset_password` 类型。重置码有效期为 5 分钟，最多 5 次错误尝试，仅保存与服务端密钥关联的哈希。重置成功后递增 `User.sessionVersion`、消费挑战并清除当前 Cookie，之前签发的用户会话随即失效。
 
-注册验证码通过 `/email/verify` 的 `register` 类型发送，D1 只保存与服务端密钥关联的哈希，五分钟有效且有效期内不重复发送。创建 User 与消费验证码在同一事务中完成，用户名或邮箱冲突返回 409；冲突不会消耗验证码。`User.email` 对非空值有唯一约束，`User.phone` 仍可为空。
+注册验证码通过 `/email/verify` 的 `register` 类型发送，D1 只保存与服务端密钥关联的哈希，五分钟有效且有效期内不重复发送。创建 User 与消费验证码在同一事务中完成，用户名或邮箱冲突返回 409，冲突不会消耗验证码。`User.email` 对非空值有唯一约束，`User.phone` 仍可为空。
+
+注册在写库前签发会话，签名失败时账号和验证码都不会改变。写库成功后若未能附加 Cookie，仍返回 201 和已签名的 token，浏览器用户可以直接登录。
 
 ### Post 管理员
 
@@ -148,7 +152,9 @@ Swagger 使用同源 API：先调用登录接口建立 Cookie，再调用受保�
 | POST | `/binding` | 普通用户 + Post 管理员 | 绑定当前两种身份 |
 | DELETE | `/binding` | 普通用户 + Post 管理员 | 解除当前绑定 |
 
-绑定接口必须同时具备两个 Cookie。任一身份已绑定其他账号时返回 409。待验证注册将密码哈希与 token 哈希保存在同一条 KV 记录中；从历史分离记录版本升级后，尚未完成验证的用户需要重新发起注册。
+绑定接口必须同时具备两个 Cookie。任一身份已绑定其他账号时返回 409。待验证注册由 D1 的 `PostAdminRegistration` 按邮箱独占。有效期内重复申请返回 409，验证成功时创建账号和消费挑战一起提交。**旧 KV 链接升级后失效**，没有对应 D1 挑战时返回 410，需要重新发起注册。已注册账号不受影响。
+
+普通注册、密码重置和 Post 注册都会检查挑战有效期。每次尝试写入挑战时，按过期时间索引从对应表清理最多 32 条过期记录。没有新申请时不会主动清理。
 
 ### 鹰角绑定、概览与手动签到
 
@@ -167,7 +173,7 @@ Swagger 使用同源 API：先调用登录接口建立 Cookie，再调用受保�
 
 概览包含基础资料、资源时钟、指标、分区记录及干员简表；终末地还提供可选的光荣之路、战争回响、地区建设与影拓丰碑扩展。上游缺失数据可能为 `null` 或省略可选对象，不能当成 0；可选详情失败时可保留已有摘要。图片字段仅返回校验后的 URL，后端不下载或代理图片。
 
-签到不传 body 时处理全部已绑定角色，也可选择角色或重试失败项：
+签到不传正文、发送零字节的 JSON 正文或发送 `{}` 时处理全部已绑定角色。指定角色时只接受顶层 `roles`，拼成 `role`、传空数组或仅传空白字符都返回 400。以下请求选择一个角色。
 
 ```json
 {
@@ -210,7 +216,7 @@ Swagger 使用同源 API：先调用登录接口建立 Cookie，再调用受保�
 
 模型定义在 [prisma/schema.prisma](prisma/schema.prisma)，增量 SQL 位于根目录 [migrations/](migrations/)。使用 Wrangler 管理 D1 迁移，流程见 [Cloudflare D1 迁移文档](https://developers.cloudflare.com/d1/reference/migrations/)。
 
-已有数据库按顺序应用待执行迁移：
+已有数据库先阅读[旧库升级指南](docs/database-upgrade.md)。完成预检后，按顺序应用待执行迁移。
 
 ```bash
 npx wrangler d1 migrations list common-server-db --local
@@ -228,15 +234,9 @@ npx wrangler d1 migrations apply common-server-db --local
 
 从旧版本升级时需包含 [0006_password_reset.sql](migrations/0006_password_reset.sql)：它添加 `User.sessionVersion` 和 `PasswordResetChallenge`。先完成迁移再发布依赖这些字段的代码。
 
-[0007_registration_and_email_integrity.sql](migrations/0007_registration_and_email_integrity.sql) 添加非空邮箱唯一索引、`RegistrationChallenge` 和 `EmailDailyQuota`，须在发布新代码前应用。先检查既有用户邮箱冲突：
-
-```sql
-SELECT email, COUNT(*) AS count
-FROM User WHERE email IS NOT NULL
-GROUP BY email HAVING COUNT(*) > 1;
-```
-
-若有结果，先根据实际账号归属处理冲突，不能通过删除用户规避唯一约束；迁移遇到重复值会失败，不自动清理数据。多个 NULL 邮箱仍被允许。升级后旧 KV 注册验证码不再生效，用户需要重新请求；邮件首次启用当天的暂停规则见上文。手机号模型和历史迁移 0004 保持不变：普通用户手机号可空，鹰角绑定手机号必填。
+- [0007](migrations/0007_registration_and_email_integrity.sql) 添加非空邮箱唯一索引、`RegistrationChallenge` 和 `EmailDailyQuota`。旧 KV 注册验证码需要重新请求。首次启用发信的暂停规则见上文。
+- [0008](migrations/0008_restore_legacy_hypergryph.sql) 恢复通过专用脚本暂存的历史鹰角绑定。尚未执行 0004 且存在绑定的库，必须在 0004 **之前**核实手机号并暂存。普通用户手机号可空，鹰角绑定手机号必填。
+- [0009](migrations/0009_registration_consistency.sql) 统一普通用户和 Post 管理员的历史邮箱格式，添加 `PostAdminRegistration` 与三张挑战表的过期索引。先通过 `npm run db:prepare-emails` 预检大小写与空白归一化冲突并处理 Unicode 地址，再应用迁移。多个 NULL 邮箱仍被允许。
 
 ## 部署
 
@@ -273,18 +273,18 @@ npm run deploy
 
 ```text
 src/
-  index.ts       Worker 入口、初始化、Bindings、CORS / CSRF
+  index.ts       Worker 入口、Bindings、CORS / CSRF
   router/        路由挂载与 OpenAPI 注册
   controller/    请求处理器与业务调用
   service/       用户、Post 管理员和游戏业务
   model/         业务类型与请求解析
   openapi/       请求 / 响应 schema、路由契约和文档
   middleware/    身份认证中间件
-  lib/           会话和共享服务初始化 / 获取
+  lib/           会话与请求绑定服务
   common/        上游 API、配置、校验、邮件、网关和存储
 prisma/          数据模型与历史差异快照
 migrations/      D1 增量迁移
-scripts/         OpenAPI 导出脚本
+scripts/         OpenAPI 导出、邮箱预检与历史绑定升级脚本
 tests/           Vitest 回归测试
 ```
 
@@ -315,8 +315,8 @@ mock 与内存 SQLite 测试不代表真实 D1 / KV 或第三方平台验证。`
 
 ### 依赖维护
 
-使用 `npm ci` 复现锁文件中的依赖树。`package.json` 的 scoped overrides 用于替换上游固定的依赖：邮件预览 UI 的 Next.js、Prisma CLI 的 MySQL2，以及 Prisma 配置加载器的 DeepmergeTS。调整时重新检查当前上游版本及修复情况，不仅为了简化依赖树删除 overrides。
+使用 `npm ci` 复现锁文件中的依赖树。当前 `package.json` 有三条 scoped overrides，分别为 Prisma 配置加载器的 `effect`、Prisma CLI 的 `mysql2`、邮件纯文本转换器 `html-to-text` 的 `htmlparser2` 指定经审计的版本。后者跨主版本升级，用于引入修复后的 `domutils`。邮件预览 UI 与 Prisma 配置加载器已直接提供更新的 Next.js 和 DeepmergeTS，无需旧的两条覆盖。
 
-DeepmergeTS 8 的 Map 合并行为有变化，当前 Prisma 配置使用普通对象。依赖更新后核对 Prisma 配置加载、Client 生成、类型检查、测试和 Workers dry-run；涉及邮件 UI 时还需检查模板预览。
+更新时核对上游版本和兼容性，运行 `npm audit`、`npm audit --omit=dev`、Prisma Client 生成、类型检查、全量测试和 Workers dry-run。涉及邮件依赖时还要检查两个模板的预览、HTML 和纯文本渲染。
 
 Workers API、绑定和限制可能变化，相关开发先查 [Cloudflare 官方文档](https://developers.cloudflare.com/workers/)，并遵循 [AGENTS.md](AGENTS.md) 的文档检索与协作要求。

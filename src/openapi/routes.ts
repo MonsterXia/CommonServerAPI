@@ -4,17 +4,17 @@ import * as s from './schemas';
 const userAuth = [{ UserCookie: [] }];
 const postAuth = [{ PostAdminCookie: [] }];
 const bothAuth = [{ UserCookie: [], PostAdminCookie: [] }];
-const json = (schema: z.ZodType) => ({ 'application/json': { schema } });
+const json = <T extends z.ZodType>(schema: T) => ({ 'application/json': { schema } });
 const body = (schema: z.ZodType) => ({ body: { required: true, content: json(schema) } });
 const object = (shape: z.ZodRawShape) => z.object(shape).passthrough();
 
-function operation(options: {
+function operation<Request extends RouteConfig['request'] = undefined>(options: {
     method: RouteConfig['method'];
     path: string;
     operationId: string;
     summary: string;
     tag: string;
-    request?: RouteConfig['request'];
+    request?: Request;
     data: z.ZodType;
     statuses?: number[];
     errors?: number[];
@@ -80,7 +80,7 @@ function operation(options: {
         operationId: options.operationId,
         summary: options.summary,
         tags: [options.tag],
-        request: options.request,
+        request: options.request as Request,
         responses,
         security: options.security ?? [],
         description: options.description,
@@ -323,8 +323,8 @@ export const accountRoutes = {
         path: '/check-in',
         operationId: 'checkInLinkedGames',
         summary: 'Manually check in linked roles',
-        request: { body: { required: false, content: json(z.object({ roles: z.array(z.object({ appCode: z.enum(['arknights', 'endfield']), uid: z.string().regex(/^[\w-]{1,128}$/), gameId: z.string().regex(/^[\w-]{1,128}$/) })).min(1).max(100).optional() })) } },
-        description: 'An absent body checks all linked roles. Optional roles selects owned roles for individual check-in or retry; all ownership checks precede writes. Already checked in is a successful outcome. HTTP 207 contains per-role failures, including an all-failed batch.',
+        request: { body: { required: false, content: json(s.checkInSelection) } },
+        description: 'An absent body or {} checks all linked roles. Only the roles field is accepted for selection. All ownership checks precede writes. Already checked in is a successful outcome. HTTP 207 contains per-role failures, including an all-failed batch.',
         data: s.checkInResult,
         statuses: [200, 207],
     }),
@@ -422,6 +422,7 @@ export const sklandRoutes = {
         request: body(object({ phone: s.text, password: s.password })),
         data: s.checkInResult,
         statuses: [200, 207],
+        errors: [502],
     }),
 };
 export const superAdminRoute = operation({

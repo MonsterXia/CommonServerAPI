@@ -1,24 +1,14 @@
-import { createNewRouter } from "@/router/routerfactory";
 import { requestLogging } from "@/middleware/requestLogging";
 import { prettyJSON } from "hono/pretty-json";
-import { WorkflowEntrypoint } from 'cloudflare:workers';
+import { WorkflowEntrypoint, type WorkflowEvent, type WorkflowStep } from 'cloudflare:workers';
 import { cors } from 'hono/cors'
 import { csrf } from 'hono/csrf'
 import { getCORSAllowedOrigin, isAllowedOrigin, type AppEnvironment } from "@/common/config/origin";
-import router from "@/router/router";
-import { getGatewayManager, initGatewayManager } from "./lib/gatewayManager";
-import { getOBSManager, initOBSManager } from "./lib/OBSManager";
-import { getPrismaClient, initPrismaClient } from "./lib/prisma";
-import { getKV, initKV } from "./lib/KV";
-import { getEmailManager, initEmailManager } from "./lib/emailManager";
-
-declare global {
-	var servicesInitialized: boolean | undefined;
-}
+import { createApiRouter } from "@/router/router";
 
 export type Bindings = {
 	// Basic workflow binding
-	CommonServerAPI: Workflow;
+	COMMON_SERVER_API: Workflow;
 
 	// bindings
 	DB: D1Database;
@@ -33,44 +23,8 @@ export type Bindings = {
 	APP_ENV: AppEnvironment;
 };
 
-async function initializeServices(env: Bindings) {
-	console.log('🚀 Initializing services...');
-	const startTime = Date.now();
-	// init gateway Manager
-	initGatewayManager();
-	gatewayManager = getGatewayManager();
-
-	// init database
-	initPrismaClient(env);
-	prisma = getPrismaClient();
-
-	// init KV Namespace
-	initKV(env);
-	KV = getKV();
-
-	// init OBS Manager
-	initOBSManager(env);
-	OBSManager = getOBSManager();
-	const duration = Date.now() - startTime;
-
-	// init Email Manager
-	initEmailManager(env);
-	EmailManager = getEmailManager();
-
-	console.log(`✅ All services initialized successfully in ${duration}ms`);
-}
-
-export async function warmup(env: Bindings) {
-	console.log('🔥 Warming up services...');
-	await initializeServices(env);
-	console.log('✅ Warmup completed');
-}
-
 export class CommonServerAPI extends WorkflowEntrypoint<Bindings> {
-	async run(event: any, step: any) {
-		// Define the workflow steps here
-		console.log('Workflow started with event:', event);
-
+	async run(_event: WorkflowEvent<unknown>, step: WorkflowStep) {
 		await step.do('initial step', async () => {
 			console.log('Executing initial step');
 			return { status: 'completed' };
@@ -78,18 +32,7 @@ export class CommonServerAPI extends WorkflowEntrypoint<Bindings> {
 	}
 }
 
-const app = createNewRouter();
-
-app.use('*', async (c, next) => {
-	if (!globalThis.servicesInitialized) {
-		console.log('First request - initializing services...');
-		await initializeServices(c.env);
-		globalThis.servicesInitialized = true;
-	}
-	await next();
-});
-
-app.use('*',
+const app = createApiRouter(
 	prettyJSON(),
 	requestLogging,
 	cors({
@@ -108,8 +51,6 @@ app.use('*',
 			origin: (origin, c) => isAllowedOrigin(origin, c.env.APP_ENV),
 		})(c, next)
 	}
-)
-
-app.route('/', router);
+);
 
 export default app;

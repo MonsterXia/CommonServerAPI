@@ -10,48 +10,49 @@
     "typecheck": "tsc --noEmit",
     "cf-typegen": "wrangler types",
     "email:dev": "email dev --dir src/common/Email/template",
+    "db:prepare-emails": "tsx scripts/prepare-email-normalization.ts",
     "openapi:export": "tsx scripts/export-openapi.ts"
   },
   "devDependencies": {
     "@apidevtools/swagger-parser": "^13.0.0",
-    "@react-email/ui": "^6.9.1",
+    "@react-email/ui": "^6.11.23",
     "@types/bcryptjs": "^2.4.6",
     "@types/node": "^25.2.3",
     "dotenv": "^17.3.1",
-    "prisma": "^7.9.0-dev.8",
-    "react-email": "^6.9.1",
+    "prisma": "^7.10.1",
+    "react-email": "^6.11.23",
     "tsx": "^4.23.15",
     "typescript": "^5.0.4",
-    "vitest": "^4.1.11",
-    "wrangler": "^4.145.0"
+    "vitest": "^4.1.12",
+    "wrangler": "^4.177.0"
   },
   "dependencies": {
     "@hono/swagger-ui": "^0.6.1",
     "@hono/zod-openapi": "^1.6.3",
-    "@prisma/adapter-d1": "^7.9.0-dev.8",
-    "@prisma/client": "^7.9.0-dev.8",
-    "axios": "^1.13.5",
+    "@prisma/adapter-d1": "^7.10.1",
+    "@prisma/client": "^7.10.1",
+    "axios": "^1.23.0",
     "bcryptjs": "^3.0.3",
-    "hono": "^4.12.8",
-    "joi": "^18.0.2",
+    "hono": "^4.13.28",
+    "joi": "^18.3.2",
     "lodash": "^4.17.23",
     "react": "19.2.4",
     "react-dom": "19.2.4",
     "resend": "^6.12.2",
     "socket.io-parser": "^4.2.6",
     "stripe": "^20.4.1",
-    "undici": "^7.30.0",
+    "undici": "^7.30.5",
     "zod": "^4.6.7"
   },
   "overrides": {
-    "@react-email/ui": {
-      "next": "16.3.8"
-    },
     "@prisma/config": {
-      "deepmerge-ts": "8.0.2"
+      "effect": "3.22.6"
     },
     "prisma": {
-      "mysql2": "3.24.5"
+      "mysql2": "3.27.0"
+    },
+    "html-to-text": {
+      "htmlparser2": "12.0.0"
     }
   }
 }

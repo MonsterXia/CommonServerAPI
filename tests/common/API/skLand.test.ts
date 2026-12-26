@@ -100,3 +100,20 @@ it('signs indie-hard with the bound role and bounds timestamp recovery', async (
   expect(get).toHaveBeenCalledTimes(2);
   await expect(fetchSkLandMonolithAPI(credentials, account)).rejects.toThrow('Unsupported game');
 });
+
+it('canonicalizes safe numeric role IDs for overview and check-in selectors', async () => {
+    get.mockResolvedValue({ code: 0, data: { list: [
+        { appCode: 'arknights', bindingList: [{ nickName: 'A', uid: 17, channelMasterId: 0 }] },
+        { appCode: 'endfield', bindingList: [{ roles: [{ roleId: 21, serverId: 3, nickname: 'E' }] }] },
+    ] } });
+    expect((await fetchSkLandGameAccounts(cred)).data).toMatchObject([
+        { uid: '17', gameId: '0' }, { uid: '21', gameId: '3' },
+    ]);
+});
+
+it.each([null, -1, 0.1, 2 ** 54, {}, ''])('rejects unrepresentable role identifiers %j', async uid => {
+    get.mockResolvedValue({ code: 0, data: { list: [
+        { appCode: 'arknights', bindingList: [{ uid, nickName: 'A', channelMasterId: '1' }] },
+    ] } });
+    expect(await fetchSkLandGameAccounts(cred)).toMatchObject({ success: false, data: null, httpStatus: 500 });
+});

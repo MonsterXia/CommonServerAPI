@@ -77,12 +77,13 @@ export const registrationResult = z
         token: z.string(),
     })
     .openapi('RegistrationResult');
+const roleId = z.string().regex(/^[\w-]{1,128}$/);
 export const gameAccount = z
     .object({
         appCode: z.string(),
         nickName: z.string(),
-        uid: z.string(),
-        gameId: z.string(),
+        uid: roleId,
+        gameId: roleId,
         serverName: z.string().optional(),
     })
     .openapi('GameAccount');
@@ -294,8 +295,11 @@ export const bindHypergryphInput = z
     .openapi('BindHypergryphInput');
 export const gameOverviewQuery = z.object({
     appCode: z.enum(['arknights', 'endfield']),
-    uid: z.string().regex(/^[\w-]{1,128}$/),
-    gameId: z.string().regex(/^[\w-]{1,128}$/),
+    uid: roleId,
+    gameId: roleId,
+});
+export const checkInSelection = z.strictObject({
+    roles: z.array(gameOverviewQuery).min(1).max(100).optional(),
 });
 export const hypergryphIdentity = z
     .object({
@@ -308,8 +312,9 @@ export const hypergryphIdentity = z
         isLatestUserAgreement: z.boolean(),
     })
     .openapi('HypergryphIdentity');
+export const upstreamCredential = z.string().min(1).refine(value => value.trim().length > 0);
 export const sklandCred = z
-    .object({ cred: z.string(), userId: z.string(), token: z.string() })
+    .object({ cred: upstreamCredential, userId: upstreamCredential, token: upstreamCredential })
     .openapi('SklandCredential');
 export const sklandIdentity = z
     .object({

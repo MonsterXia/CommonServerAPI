@@ -83,6 +83,7 @@ describe('published OpenAPI contract', () => {
         ]) {
             expect(document.paths[path]?.post?.responses).toHaveProperty('200');
             expect(document.paths[path]?.post?.responses).toHaveProperty('207');
+            expect(document.paths[path]?.post?.responses).toHaveProperty('502');
         }
     });
 

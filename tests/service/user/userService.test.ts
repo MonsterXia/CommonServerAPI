@@ -3,8 +3,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { userPasswordLoginParser, userRegisterParser, sendEmailVerificationCodeParser, userPasswordLoginService, getCurrentUserService } from '@/service/user/userService';
 import { setAdminParser, setAdminService } from '@/service/user/superAdminService';
 
-const { findUnique } = vi.hoisted(() => ({ findUnique: vi.fn() }));
-vi.mock('@/lib/prisma', () => ({ getPrismaClient: () => ({ user: { findUnique } }) }));
+const { findUnique, updateMany } = vi.hoisted(() => ({ findUnique: vi.fn(), updateMany: vi.fn() }));
+vi.mock('@/lib/prisma', () => ({ getPrismaClient: () => ({ user: { findUnique, updateMany } }) }));
 
 describe('user request validation and response status', () => {
     beforeEach(() => vi.resetAllMocks());
@@ -20,9 +20,16 @@ describe('user request validation and response status', () => {
     });
 
     it('returns 404 when the administrator target does not exist', async () => {
-        findUnique.mockResolvedValue(null);
+        updateMany.mockResolvedValue({ count: 0 });
         await expect(setAdminService({} as Context, { username: 'missing' }))
             .resolves.toMatchObject({ success: false, httpStatus: 404 });
+    });
+
+    it('changes only the administrator flag without writing back a stale user', async () => {
+        updateMany.mockResolvedValue({ count: 1 });
+        expect((await setAdminService({} as Context, { username: 'alice' })).httpStatus).toBe(200);
+        expect(updateMany).toHaveBeenCalledWith({ where: { username: 'alice' }, data: { isAdmin: true } });
+        expect(findUnique).not.toHaveBeenCalled();
     });
 
     it('rejects an unknown login with the same status as a wrong password', async () => {

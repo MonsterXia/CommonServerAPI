@@ -169,7 +169,7 @@ export const checkUsernameExistService = async (c: Context, username: string): P
             );
         }
 
-        const user = await getPrismaClient().user.findUnique({
+        const user = await getPrismaClient(c.env).user.findUnique({
             where: {
                 username
             },
@@ -184,12 +184,12 @@ export const checkUsernameExistService = async (c: Context, username: string): P
             null,
             businessStatusCode.OK
         );
-    } catch (error) {
+    } catch {
         return buildStandardServerResponse(
             false,
             'Failed to check username existence',
             null,
-            error instanceof Error ? error.message : 'Unknown error',
+            null,
             businessStatusCode.INTERNAL_SERVER_ERROR
         );
     }
@@ -207,7 +207,7 @@ export const checkEmailExistService = async (c: Context, email: string): Promise
             );
         }
 
-        const user = await getPrismaClient().user.findMany(
+        const user = await getPrismaClient(c.env).user.findMany(
             {
                 where: {
                     email
@@ -224,12 +224,12 @@ export const checkEmailExistService = async (c: Context, email: string): Promise
             null,
             businessStatusCode.OK
         );
-    } catch (error) {
+    } catch {
         return buildStandardServerResponse(
             false,
             'Failed to check email existence',
             null,
-            error instanceof Error ? error.message : 'Unknown error',
+            null,
             businessStatusCode.INTERNAL_SERVER_ERROR
         );
     }
@@ -247,7 +247,7 @@ export const userPasswordLoginService = async (
             'Invalid username or password',
             businessStatusCode.FORBIDDEN
         )
-        const foundUser = await getPrismaClient().user.findUnique({
+        const foundUser = await getPrismaClient(c.env).user.findUnique({
             where: {
                 username: user.username
             }
@@ -272,12 +272,12 @@ export const userPasswordLoginService = async (
             null,
             businessStatusCode.OK
         );
-    } catch (error) {
+    } catch {
         return buildStandardServerResponse(
             false,
             'Login failed',
             null,
-            error instanceof Error ? error.message : 'Unknown error',
+            null,
             businessStatusCode.INTERNAL_SERVER_ERROR
         )
     }
@@ -295,12 +295,12 @@ export const userLogoutService = async (
             null,
             businessStatusCode.OK
         );
-    } catch (error) {
+    } catch {
         return buildStandardServerResponse(
             false,
             'Logout failed',
             null,
-            error instanceof Error ? error.message : 'Unknown error',
+            null,
             businessStatusCode.INTERNAL_SERVER_ERROR
         );
     }
@@ -308,7 +308,7 @@ export const userLogoutService = async (
 
 export const getCurrentUserService = async (c: Context): Promise<StandardServerResult<any>> => {
     const user = c.get('user');
-    const userInfo = await getPrismaClient().user.findUnique({
+    const userInfo = await getPrismaClient(c.env).user.findUnique({
         where: { username: user.username },
         select: {
             id: true,
@@ -358,7 +358,7 @@ export const getCurrentUserServiceInternal = async (c: Context): Promise<Standar
         return exist;
     }
 
-    const userInfo = await getPrismaClient().user.findUnique({
+    const userInfo = await getPrismaClient(c.env).user.findUnique({
         where: { username: user.username },
         include: {
             hypergryphAccount: true
@@ -383,7 +383,7 @@ export const sendEmailVerificationCodeService = async (c: Context, data: SendEma
         const key = `${VERIFICATION_CODE_KEY_PREFIX}${data.email}-${data.type}`;
 
         // Check if code already exists
-        const exists = await checkVerificationCodeExists(key);
+        const exists = await checkVerificationCodeExists(c.env, key);
         if (exists) {
             return buildStandardServerResponse(
                 false,
@@ -395,15 +395,15 @@ export const sendEmailVerificationCodeService = async (c: Context, data: SendEma
         }
 
         // Store the code
-        await storeVerificationCode(key, verificationCode, VERIFICATION_CODE_TTL_SECONDS);
+        await storeVerificationCode(c.env, key, verificationCode, VERIFICATION_CODE_TTL_SECONDS);
 
         // Send the email
         const template = VerificationTemplate({ code: verificationCode });
-        const sendResult = await sendVerificationEmail(data.email, 'Verification Code', template);
+        const sendResult = await sendVerificationEmail(c.env, data.email, 'Verification Code', template);
 
         if (!sendResult.success) {
             // Clean up stored code if email fails
-            await deleteVerificationCode(key);
+            await deleteVerificationCode(c.env, key);
             return buildStandardServerResponse(
                 false,
                 'Failed to send verification code',
@@ -420,12 +420,12 @@ export const sendEmailVerificationCodeService = async (c: Context, data: SendEma
             null,
             businessStatusCode.OK
         );
-    } catch (error) {
+    } catch {
         return buildStandardServerResponse(
             false,
             'Failed to send verification code',
             null,
-            error instanceof Error ? error.message : 'Unknown error',
+            null,
             businessStatusCode.INTERNAL_SERVER_ERROR
         );
     }

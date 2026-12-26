@@ -6,11 +6,8 @@ import { validateEmail } from '@/common/validation/email';
 import { validatePasswordStrength } from '@/common/validation/password';
 import {
     constantTimeEquals,
-    deleteVerificationCode,
     generateVerificationToken,
-    getVerificationCode,
     sha256Hash,
-    storeVerificationCode,
     sendVerificationEmail,
 } from '@/common/service/verificationService';
 import {
@@ -18,6 +15,7 @@ import {
     generatePostAdminToken,
     setPostAdminAuthCookie,
 } from '@/lib/postAdminJwt';
+import { reserveChallenge } from '@/common/service/challengeStore';
 import { getPrismaClient } from '@/lib/prisma';
 import {
     PostAdminLoginRequestPayload,
@@ -29,13 +27,7 @@ import { StandardServerResult } from '@/model/util/hono';
 import { getFrontendBaseUrl } from '@/common/config/frontend';
 import { buildStandardServerResponse, businessStatusCode } from '@/util/hono';
 
-const REGISTRATION_TTL_SECONDS = 30 * 60;
-const REGISTRATION_KEY_PREFIX = 'post-admin-registration:';
-
-interface PendingPostAdminRegistration {
-    passwordHash: string;
-    tokenHash: string;
-}
+const REGISTRATION_TTL_MS = 30 * 60 * 1000;
 
 interface PostAdminRecord extends PublicPostAdmin {
     password: string;
@@ -64,8 +56,6 @@ export const getPostAdminBindingDecision = (input: {
     }
     return 'bind';
 };
-
-const registrationKey = (email: string) => `${REGISTRATION_KEY_PREFIX}${email}`;
 
 const hasDatabaseErrorCode = (error: unknown, ...codes: string[]): boolean => {
     return typeof error === 'object' && error !== null && 'code' in error
@@ -231,203 +221,104 @@ export const postAdminLoginParser = (
     );
 };
 
+async function registrationState(db: D1Database, email: string) {
+    return db.prepare(`SELECT
+        EXISTS(SELECT 1 FROM PostAdmin WHERE email=?) AS registered,
+        EXISTS(SELECT 1 FROM PostAdminRegistration WHERE email=? AND expiresAt>?) AS pending`)
+        .bind(email, email, Date.now()).first<{ registered: number; pending: number }>();
+}
+
 export const checkPostAdminEmailAvailabilityService = async (
+    c: Context,
     email: string
 ): Promise<StandardServerResult<boolean | null>> => {
-    try {
-        const existing = await getPrismaClient().postAdmin.findUnique({
-            where: { email },
-        });
-
-        const pending = !existing && await getVerificationCode(registrationKey(email));
-        const available = !existing && !pending;
-
-        return buildStandardServerResponse(
-            true,
-            existing ? 'Email is already registered' : pending ? 'Registration is pending verification' : 'Email is available',
-            available,
-            null,
-            businessStatusCode.OK
-        );
-    } catch (error) {
-        return buildStandardServerResponse(
-            false,
-            'Failed to check email availability',
-            null,
-            error instanceof Error ? error.message : 'Unknown error',
-            businessStatusCode.INTERNAL_SERVER_ERROR
-        );
-    }
+    const state = await registrationState(c.env.DB, email);
+    if (!state) throw new Error('Registration state unavailable');
+    const message = state.registered ? 'Email is already registered'
+        : state.pending ? 'Registration is pending verification' : 'Email is available';
+    return buildStandardServerResponse(true, message, !state.registered && !state.pending, null, businessStatusCode.OK);
 };
+
+const registrationConflict = (registered: boolean) => buildStandardServerResponse(
+    false, registered ? 'Email is already registered' : 'Registration is pending verification', null,
+    registered ? 'Please log in to the existing account' : 'Use the verification link already sent or wait until it expires',
+    businessStatusCode.CONFLICT
+);
 
 export const initializePostAdminRegistrationService = async (
     c: Context,
     data: PostAdminRegisterRequestPayload
 ): Promise<StandardServerResult<boolean | null>> => {
-    try {
-        const { email, password } = data;
+    const { email, password } = data;
+    const db = c.env.DB as D1Database;
+    const state = await registrationState(db, email);
+    if (state?.registered || state?.pending) return registrationConflict(Boolean(state.registered));
 
-        // Check if email is already registered
-        const existing = await getPrismaClient().postAdmin.findUnique({
-            where: { email },
-        });
-
-        if (existing) {
-            return buildStandardServerResponse(
-                false,
-                'Email is already registered',
-                null,
-                'Please use a different email address',
-                businessStatusCode.CONFLICT
-            );
-        }
-
-        if (await getVerificationCode(registrationKey(email))) {
-            return buildStandardServerResponse(
-                false,
-                'Registration is pending verification',
-                null,
-                'Use the verification link already sent or wait until it expires',
-                businessStatusCode.CONFLICT
-            );
-        }
-
-        // Generate verification token and hash it
-        const verificationToken = generateVerificationToken();
-        const tokenHash = await sha256Hash(verificationToken);
-        const passwordHash = await bcrypt.hash(password, bcryptSaltRounds);
-
-        // Store pending registration with hashed token
-        const pendingData: PendingPostAdminRegistration = {
-            passwordHash,
-            tokenHash,
-        };
-
-        await storeVerificationCode(
-            registrationKey(email),
-            JSON.stringify(pendingData),
-            REGISTRATION_TTL_SECONDS
-        );
-
-        // Build verification link
-        const frontendBaseUrl = getFrontendBaseUrl(c.env.APP_ENV);
-        const verificationLink = `${frontendBaseUrl}/server/register/username/${encodeURIComponent(email)}/${verificationToken}`;
-
-        // Send verification email with link
-        const emailTemplate = PostAdminVerificationTemplate({ link: verificationLink });
-        const sendResult = await sendVerificationEmail(
-            email,
-            'Post Administrator Registration Verification',
-            emailTemplate
-        );
-
-        if (!sendResult.success) {
-            // Clean up stored data if email fails
-            await deleteVerificationCode(registrationKey(email));
-            return buildStandardServerResponse(
-                false,
-                'Failed to send verification email',
-                null,
-                sendResult.error,
-                businessStatusCode.INTERNAL_SERVER_ERROR
-            );
-        }
-
-        return buildStandardServerResponse(
-            true,
-            'Verification email sent successfully',
-            null,
-            null,
-            businessStatusCode.OK
-        );
-    } catch (error) {
-        return buildStandardServerResponse(
-            false,
-            'Failed to initialize registration',
-            null,
-            error instanceof Error ? error.message : 'Unknown error',
-            businessStatusCode.INTERNAL_SERVER_ERROR
-        );
+    const token = generateVerificationToken();
+    const tokenHash = await sha256Hash(token);
+    const passwordHash = await bcrypt.hash(password, bcryptSaltRounds);
+    const now = Date.now();
+    // The early check saves hashing work. Only this conditional write can authorize delivery.
+    const reserve = db.prepare(`INSERT INTO PostAdminRegistration(email,passwordHash,tokenHash,expiresAt)
+        SELECT ?,?,?,? WHERE NOT EXISTS (SELECT 1 FROM PostAdmin WHERE email=?)
+        ON CONFLICT(email) DO UPDATE SET passwordHash=excluded.passwordHash,
+            tokenHash=excluded.tokenHash,expiresAt=excluded.expiresAt
+        WHERE PostAdminRegistration.expiresAt<=?`)
+        .bind(email, passwordHash, tokenHash, now + REGISTRATION_TTL_MS, email, now);
+    if (!await reserveChallenge(db, 'PostAdminRegistration', reserve, now)) {
+        return registrationConflict(Boolean((await registrationState(db, email))?.registered));
     }
+
+    const link = `${getFrontendBaseUrl(c.env.APP_ENV)}/server/register/username/${encodeURIComponent(email)}/${token}`;
+    const mail = await sendVerificationEmail(
+        c.env, email, 'Post Administrator Registration Verification', PostAdminVerificationTemplate({ link }),
+    );
+    if (!mail.success) {
+        await db.prepare('DELETE FROM PostAdminRegistration WHERE email=? AND tokenHash=?')
+            .bind(email, tokenHash).run();
+        return buildStandardServerResponse(false, 'Failed to send verification email', null, null, businessStatusCode.INTERNAL_SERVER_ERROR);
+    }
+    return buildStandardServerResponse(true, 'Verification email sent successfully', null, null, businessStatusCode.OK);
 };
 
 export const validatePostAdminRegistrationService = async (
+    c: Context,
     data: PostAdminValidateRequestPayload
 ): Promise<StandardServerResult<PublicPostAdmin | null>> => {
-    try {
-        const { email, token } = data;
-
-        // Get pending registration
-        const storedData = await getVerificationCode(registrationKey(email));
-        if (!storedData) {
-            return buildStandardServerResponse(
-                false,
-                'Registration session expired or not found',
-                null,
-                'Please start the registration process again',
-                businessStatusCode.GONE
-            );
-        }
-
-        const pending: PendingPostAdminRegistration = JSON.parse(storedData);
-
-        // Read the token hash from the same snapshot as the password.
-        // Legacy split records cannot guarantee that pairing and must expire.
-        const storedHash = pending.tokenHash;
-        if (typeof storedHash !== 'string' || !storedHash || typeof pending.passwordHash !== 'string') {
-            return buildStandardServerResponse(
-                false,
-                'Verification token expired or not found',
-                null,
-                'Please start the registration process again',
-                businessStatusCode.GONE
-            );
-        }
-
-        const submittedHash = await sha256Hash(token);
-        if (!constantTimeEquals(storedHash, submittedHash)) {
-            return buildStandardServerResponse(
-                false,
-                'Invalid verification token',
-                null,
-                'The provided token is incorrect',
-                businessStatusCode.BAD_REQUEST
-            );
-        }
-
-        // Create post admin
-        const postAdmin = await getPrismaClient().postAdmin.create({
-            data: {
-                email,
-                password: pending.passwordHash,
-            },
-        });
-
-        // Clean up pending registration
-        await deleteVerificationCode(registrationKey(email));
-
-        return buildStandardServerResponse(
-            true,
-            'Registration successful',
-            toPublicPostAdmin(postAdmin as PostAdminRecord),
-            null,
-            businessStatusCode.CREATED
-        );
-    } catch (error) {
-        if (hasDatabaseErrorCode(error, 'P2002')) {
-            return buildStandardServerResponse(
-                false, 'Email is already registered', null,
-                'Please log in to the existing account', businessStatusCode.CONFLICT
-            );
-        }
-        return buildStandardServerResponse(
-            false,
-            'Failed to validate registration',
-            null,
-            error instanceof Error ? error.message : 'Unknown error',
-            businessStatusCode.INTERNAL_SERVER_ERROR
-        );
+    const { email, token } = data;
+    const db = c.env.DB as D1Database;
+    const expired = () => buildStandardServerResponse(
+        false, 'Registration session expired or not found', null,
+        'Please start the registration process again', businessStatusCode.GONE
+    );
+    const pending = await db.prepare('SELECT tokenHash FROM PostAdminRegistration WHERE email=? AND expiresAt>?')
+        .bind(email, Date.now()).first<{ tokenHash: string }>();
+    if (!pending) return expired();
+    const tokenHash = await sha256Hash(token);
+    if (!constantTimeEquals(pending.tokenHash, tokenHash)) {
+        return buildStandardServerResponse(false, 'Invalid verification token', null,
+            'The provided token is incorrect', businessStatusCode.BAD_REQUEST);
     }
+
+    // Read the paired password inside the INSERT. Recheck token and expiry in
+    // the same transaction as account creation and one-time consumption.
+    const now = Date.now();
+    const timestamp = new Date(now).toISOString();
+    const [created] = await db.batch<Omit<PublicPostAdmin, 'createdAt' | 'updatedAt'>>([
+        db.prepare(`INSERT INTO PostAdmin(email,password,createdAt,updatedAt)
+            SELECT email,passwordHash,?,? FROM PostAdminRegistration
+            WHERE email=? AND tokenHash=? AND expiresAt>?
+            ON CONFLICT(email) DO NOTHING
+            RETURNING id,email,organization,role,userId`)
+            .bind(timestamp, timestamp, email, tokenHash, now),
+        db.prepare('DELETE FROM PostAdminRegistration WHERE email=? AND tokenHash=? AND changes()=1')
+            .bind(email, tokenHash),
+    ]);
+    const row = created.results[0];
+    if (!row) return (await registrationState(db, email))?.registered ? registrationConflict(true) : expired();
+    return buildStandardServerResponse(true, 'Registration successful', {
+        ...row, createdAt: new Date(now), updatedAt: new Date(now),
+    }, null, businessStatusCode.CREATED);
 };
 
 export const postAdminLoginService = async (
@@ -437,7 +328,7 @@ export const postAdminLoginService = async (
     try {
         const { email, password } = data;
 
-        const postAdmin = await getPrismaClient().postAdmin.findUnique({
+        const postAdmin = await getPrismaClient(c.env).postAdmin.findUnique({
             where: { email },
         });
 
@@ -476,12 +367,12 @@ export const postAdminLoginService = async (
             null,
             businessStatusCode.OK
         );
-    } catch (error) {
+    } catch {
         return buildStandardServerResponse(
             false,
             'Failed to login',
             null,
-            error instanceof Error ? error.message : 'Unknown error',
+            null,
             businessStatusCode.INTERNAL_SERVER_ERROR
         );
     }
@@ -499,12 +390,12 @@ export const postAdminLogoutService = async (
             null,
             businessStatusCode.OK
         );
-    } catch (error) {
+    } catch {
         return buildStandardServerResponse(
             false,
             'Failed to logout',
             null,
-            error instanceof Error ? error.message : 'Unknown error',
+            null,
             businessStatusCode.INTERNAL_SERVER_ERROR
         );
     }
@@ -516,7 +407,7 @@ export const getCurrentPostAdminService = async (
     const postAdminIdentity = c.get('postAdmin');
 
     try {
-        const postAdmin = await getPrismaClient().postAdmin.findUnique({
+        const postAdmin = await getPrismaClient(c.env).postAdmin.findUnique({
             where: { id: postAdminIdentity.id },
         });
 
@@ -537,12 +428,12 @@ export const getCurrentPostAdminService = async (
             null,
             businessStatusCode.OK
         );
-    } catch (error) {
+    } catch {
         return buildStandardServerResponse(
             false,
             'Failed to get post administrator info',
             null,
-            error instanceof Error ? error.message : 'Unknown error',
+            null,
             businessStatusCode.INTERNAL_SERVER_ERROR
         );
     }
@@ -556,11 +447,11 @@ export const bindCurrentUserService = async (
 
     try {
         const [user, postAdmin] = await Promise.all([
-            getPrismaClient().user.findUnique({
+            getPrismaClient(c.env).user.findUnique({
                 where: { username: userIdentity.username },
                 include: { postAdmin: { select: { id: true } } },
             }),
-            getPrismaClient().postAdmin.findUnique({
+            getPrismaClient(c.env).postAdmin.findUnique({
                 where: { id: postAdminIdentity.id },
             }),
         ]);
@@ -612,7 +503,7 @@ export const bindCurrentUserService = async (
             );
         }
 
-        const updatedPostAdmin = await getPrismaClient().postAdmin.update({
+        const updatedPostAdmin = await getPrismaClient(c.env).postAdmin.update({
             where: { id: postAdmin.id, AND: { userId: null } },
             data: { userId: user.id },
         });
@@ -635,7 +526,7 @@ export const bindCurrentUserService = async (
             false,
             'Failed to bind user and Post administrator',
             null,
-            error instanceof Error ? error.message : 'Unknown error',
+            null,
             businessStatusCode.INTERNAL_SERVER_ERROR
         );
     }
@@ -649,11 +540,11 @@ export const unbindCurrentUserService = async (
 
     try {
         const [user, postAdmin] = await Promise.all([
-            getPrismaClient().user.findUnique({
+            getPrismaClient(c.env).user.findUnique({
                 where: { username: userIdentity.username },
                 select: { id: true },
             }),
-            getPrismaClient().postAdmin.findUnique({
+            getPrismaClient(c.env).postAdmin.findUnique({
                 where: { id: postAdminIdentity.id },
             }),
         ]);
@@ -678,7 +569,7 @@ export const unbindCurrentUserService = async (
             );
         }
 
-        const updatedPostAdmin = await getPrismaClient().postAdmin.update({
+        const updatedPostAdmin = await getPrismaClient(c.env).postAdmin.update({
             where: { id: postAdmin.id, userId: user.id },
             data: { userId: null },
         });
@@ -701,7 +592,7 @@ export const unbindCurrentUserService = async (
             false,
             'Failed to unbind user and Post administrator',
             null,
-            error instanceof Error ? error.message : 'Unknown error',
+            null,
             businessStatusCode.INTERNAL_SERVER_ERROR
         );
     }

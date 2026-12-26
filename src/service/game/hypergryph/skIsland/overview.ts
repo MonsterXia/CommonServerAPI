@@ -103,7 +103,8 @@ export function normalizeGameOverview(account: SKLandGameAccount, raw: unknown, 
     const add = (key: string, group: OverviewMetric['group'], current: unknown, total?: unknown, recoveryAt?: unknown) =>
         metrics.push({ key, group, current: num(current), total: num(total), ...(recoveryAt === undefined ? {} : { recoveryAt: timestamp(recoveryAt) }) });
     const chars = list(detail.chars);
-    const extra = endfield ? normalizeEndfieldDetails(detail) : { metrics: [], sections: normalizeArknightsDetails(detail, calculatedAt) };
+    const gloryRoad = endfield ? normalizeGloryRoad(detail) : undefined;
+    const extra = endfield ? normalizeEndfieldDetails(detail, gloryRoad) : { metrics: [], sections: normalizeArknightsDetails(detail, calculatedAt) };
     if (endfield) {
         const stamina = obj(detail.dungeon), daily = obj(detail.dailyMission), weekly = obj(detail.weeklyMission), pass = obj(detail.bpSystem);
         add('stamina', 'daily', stamina.curStamina, stamina.maxStamina, stamina.maxTs);
@@ -195,7 +196,7 @@ export function normalizeGameOverview(account: SKLandGameAccount, raw: unknown, 
         },
         metrics: [...metrics, ...extra.metrics],
         sections: extra.sections,
-        ...(endfield ? { gloryRoad: normalizeGloryRoad(detail), warEchoes: normalizeWarEchoes(detail), regionalDevelopment: normalizeRegionalDevelopment(detail), monolith: normalizeMonolith(detail) } : {}),
+        ...(endfield ? { gloryRoad, warEchoes: normalizeWarEchoes(detail), regionalDevelopment: normalizeRegionalDevelopment(detail), monolith: normalizeMonolith(detail) } : {}),
         operators,
     };
 }

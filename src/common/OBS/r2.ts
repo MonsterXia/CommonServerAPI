@@ -1,4 +1,4 @@
-export interface R2RequsetConfig {
+export interface R2RequestConfig {
     onlyIf?: Headers;
     httpMetadata?: Headers;
 }
@@ -10,22 +10,21 @@ class R2Manager {
         this._r2 = r2;
     }
 
-    async getObject(key: string, config?: R2RequsetConfig): Promise<R2ObjectBody | null> {
+    async getObject(key: string, config?: R2RequestConfig): Promise<R2ObjectBody | R2Object | null> {
         try {
-            const object = await this._r2.get(key, config);
-            return object;
-        } catch (error) {
-            console.error(`Error fetching object with key ${key} from R2:`, error);
+            // An unmet precondition returns metadata only, distinct from a missing key.
+            return await this._r2.get(key, config);
+        } catch {
+            console.error('R2 read failed');
             return null;
         }
     }
 
-    async putObject(key: string, value: string | ArrayBuffer | ReadableStream, config?: R2RequsetConfig): Promise<boolean> {
+    async putObject(key: string, value: string | ArrayBuffer | ReadableStream, config?: R2RequestConfig): Promise<boolean> {
         try {
-            await this._r2.put(key, value, config);
-            return true;
-        } catch (error) {
-            console.error(`Error putting object with key ${key} to R2:`, error);
+            return await this._r2.put(key, value, config) !== null;
+        } catch {
+            console.error('R2 write failed');
             return false;
         }
     }
@@ -34,8 +33,8 @@ class R2Manager {
         try {
             await this._r2.delete(key);
             return true;
-        } catch (error) {
-            console.error(`Error deleting object with key ${key} from R2:`, error);
+        } catch {
+            console.error('R2 delete failed');
             return false;
         }
     }
