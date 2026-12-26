@@ -1,7 +1,7 @@
 import { Hono } from 'hono';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { PrismaD1 } from '@prisma/adapter-d1';
-import { PrismaClient } from '@/generated/prisma';
+import * as jwt from '@/lib/jwt';
+import { registrationResult } from '@/openapi/schemas';
 import { createTestDatabase } from '../../helpers/d1';
 import { userRegisterService, sendEmailVerificationCodeService } from '@/service/user/userService';
 import { buildContextJson } from '@/util/hono';
@@ -17,8 +17,7 @@ vi.mock('@/common/service/verificationService', async original => ({
     ...await original<object>(), generateVerificationCode: () => '123456',
 }));
 let database: ReturnType<typeof createTestDatabase>;
-let prisma: PrismaClient;
-vi.mock('@/lib/prisma', () => ({ getPrismaClient: () => prisma }));
+vi.mock('@/lib/prisma', () => ({ getPrismaClient: () => { throw new Error('Unexpected post-commit read'); } }));
 const app = new Hono();
 app.post('/code', async c => buildContextJson(c, await sendEmailVerificationCodeService(c, await c.req.json())));
 app.post('/register', async c => buildContextJson(c, await userRegisterService(c, await c.req.json())));
@@ -29,11 +28,10 @@ const call = (path: string, data: unknown) => app.request(path, {
 const register = (username: string) => call('/register', { username, email, password: 'Strong!Password', registrationCode: '123456' });
 beforeEach(() => {
     database = createTestDatabase();
-    prisma = new PrismaClient({ adapter: new PrismaD1(database.db) });
     storage.clear();
     sendEmail.mockReset().mockResolvedValue({ data: { id: 'synthetic-mail' }, error: null });
 });
-afterEach(async () => { await prisma.$disconnect(); database.sqlite.close(); });
+afterEach(() => { vi.restoreAllMocks(); database.sqlite.close(); });
 
 it('creates exactly one account when two usernames race with the same email and code', async () => {
     expect((await call('/code', { email, type: 'register' })).status).toBe(200);
@@ -42,6 +40,7 @@ it('creates exactly one account when two usernames race with the same email and 
     expect(database.sqlite.prepare('SELECT COUNT(*) AS count FROM User WHERE email=?').get(email)?.count).toBe(1);
     const response = responses.find(r => r.status === 201)!;
     const json = await response.json<{ data: { user: Record<string, unknown> } }>();
+    expect(registrationResult.safeParse(json.data).success).toBe(true);
     expect(json.data.user.password).toBeUndefined();
     expect(response.headers.get('set-cookie')).toContain('auth_token=');
     expect((await register('third-user')).status).toBe(409);
@@ -83,6 +82,20 @@ it('stores a hash, suppresses duplicate sends, and cleans up failed delivery', a
     expect(database.sqlite.prepare('SELECT COUNT(*) AS count FROM RegistrationChallenge').get()?.count).toBe(0);
 });
 
+it('does not reserve a fresh challenge if registration wins before the reservation commits', async () => {
+    const batch = database.db.batch.bind(database.db);
+    database.db.batch = statements => {
+        database.sqlite.prepare('INSERT INTO User(username,email,password,updatedAt) VALUES (?,?,?,CURRENT_TIMESTAMP)')
+            .run('existing', email, crypto.randomUUID());
+        return batch(statements);
+    };
+    const response = await call('/code', { email, type: 'register' });
+    expect(response.status).toBe(409);
+    expect(await response.json()).toMatchObject({ httpStatus: 409 });
+    expect(sendEmail).not.toHaveBeenCalled();
+    expect(database.sqlite.prepare('SELECT COUNT(*) AS n FROM RegistrationChallenge').get()?.n).toBe(0);
+});
+
 it('preserves a losing username-race challenge for a later retry', async () => {
     const secondEmail = 'second@example.com';
     await call('/code', { email, type: 'register' });
@@ -94,4 +107,37 @@ it('preserves a losing username-race challenge for a later retry', async () => {
     const pending = database.sqlite.prepare('SELECT email FROM RegistrationChallenge').get()!;
     const retry = await call('/register', { username: 'different', email: pending.email, password: 'Strong!Password', registrationCode: '123456' });
     expect(retry.status).toBe(201);
+});
+
+it('leaves the challenge and username available when session signing fails', async () => {
+    await call('/code', { email, type: 'register' });
+    vi.spyOn(jwt, 'generateToken').mockRejectedValueOnce(new Error('signing failed'));
+    const response = await register('retry-user');
+    expect(response.status).toBe(500);
+    expect(response.headers.has('set-cookie')).toBe(false);
+    expect(database.sqlite.prepare('SELECT count(*) AS n FROM User').get()?.n).toBe(0);
+    expect((await register('retry-user')).status).toBe(201);
+});
+
+it('still reports a committed account if attaching the browser cookie fails', async () => {
+    await call('/code', { email, type: 'register' });
+    vi.spyOn(jwt, 'setAuthCookie').mockImplementationOnce(() => { throw new Error('cookie failure'); });
+    const response = await register('created-user');
+    expect(response.status).toBe(201);
+    const body = await response.json<{ data: unknown; message: string; httpStatus: number }>();
+    expect(body.httpStatus).toBe(201);
+    expect(body.message).toMatch(/please sign in/i);
+    expect(registrationResult.safeParse(body.data).success).toBe(true);
+    expect(response.headers.has('set-cookie')).toBe(false);
+    expect(database.sqlite.prepare('SELECT COUNT(*) AS n FROM User').get()?.n).toBe(1);
+    expect(database.sqlite.prepare('SELECT count(*) AS n FROM RegistrationChallenge').get()?.n).toBe(0);
+});
+
+it('removes a bounded batch of abandoned challenges and leaves unexpired codes alone', async () => {
+    const insert = database.sqlite.prepare('INSERT INTO RegistrationChallenge VALUES (?,?,?)');
+    for (let i = 0; i < 40; i++) insert.run('expired-' + i, crypto.randomUUID(), 0);
+    insert.run('active', crypto.randomUUID(), Date.now() + 300000);
+    await call('/code', { email, type: 'register' });
+    expect(database.sqlite.prepare('SELECT count(*) AS n FROM RegistrationChallenge WHERE expiresAt=0').get()?.n).toBe(8);
+    expect(database.sqlite.prepare("SELECT email FROM RegistrationChallenge WHERE email='active'").get()).toBeTruthy();
 });

@@ -10,6 +10,7 @@
     "typecheck": "tsc --noEmit",
     "cf-typegen": "wrangler types",
     "email:dev": "email dev --dir src/common/Email/template",
+    "db:prepare-emails": "tsx scripts/prepare-email-normalization.ts",
     "openapi:export": "tsx scripts/export-openapi.ts"
   },
   "devDependencies": {

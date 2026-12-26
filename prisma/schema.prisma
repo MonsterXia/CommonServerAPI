@@ -61,12 +61,25 @@ model PasswordResetChallenge {
   expiresAt BigInt
   sentAt    BigInt
   attempts  Int @default(0)
+
+  @@index([expiresAt])
 }
 
 model RegistrationChallenge {
   email     String @id
   codeHash  String
   expiresAt BigInt
+
+  @@index([expiresAt])
+}
+
+model PostAdminRegistration {
+  email        String @id
+  passwordHash String
+  tokenHash    String
+  expiresAt    BigInt
+
+  @@index([expiresAt])
 }
 
 model EmailDailyQuota {

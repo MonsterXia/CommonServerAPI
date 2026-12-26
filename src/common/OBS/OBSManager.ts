@@ -1,14 +1,14 @@
-import { Bindings } from "@/index";
-import R2Manager from "./r2";
+import type { Bindings } from "@/index";
+import R2Manager, { type R2RequestConfig } from "./r2";
 
 class OBSManager {
     private _r2 : R2Manager;
 
-    constructor(env: Bindings) {
+    constructor(env: Pick<Bindings, 'OBS'>) {
         this._r2 = new R2Manager(env.OBS);
     }
 
-    public getObject(obsType: string, key: string, config?: any) {
+    public getObject(obsType: string, key: string, config?: R2RequestConfig) {
         if (obsType === 'r2') {
             return this._r2.getObject(key, config);
         } else {
@@ -17,7 +17,7 @@ class OBSManager {
         
     }
 
-    public putObject(obsType: string, key: string, value: string | ArrayBuffer | ReadableStream, config?: any) {
+    public putObject(obsType: string, key: string, value: string | ArrayBuffer | ReadableStream, config?: R2RequestConfig) {
         if (obsType === 'r2') {
             return this._r2.putObject(key, value, config);
         } else {

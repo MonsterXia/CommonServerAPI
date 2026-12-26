@@ -65,7 +65,7 @@ export const getCurrentUser = async (
     }
     const payload = await verifyToken(c, token);
     if (!payload) return null;
-    const user = await getPrismaClient().user.findUnique({ where: { username: payload.username }, select: { sessionVersion: true } });
+    const user = await getPrismaClient(c.env).user.findUnique({ where: { username: payload.username }, select: { sessionVersion: true } });
     if (!user || (payload.sessionVersion ?? 0) !== user.sessionVersion) return null;
     return payload;
 };

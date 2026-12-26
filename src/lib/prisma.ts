@@ -1,21 +1,14 @@
 import { PrismaClient } from '@/generated/prisma';
-import { PrismaD1 } from '@prisma/adapter-d1'
+import { PrismaD1 } from '@prisma/adapter-d1';
 
-declare global {
-  var prisma: PrismaClient | undefined
-}
+// A running isolate may serve several binding revisions. Share only a client's own DB.
+const clients = new WeakMap<D1Database, PrismaClient>();
 
-export const initPrismaClient = (env: { DB: D1Database }) => {
-  if (!global.prisma) {
-    console.log('🗄️  Initializing Database...');
-    const adapter = new PrismaD1(env.DB)
-    global.prisma = new PrismaClient({ adapter })
-  }
-}
-
-export const getPrismaClient = () => {
-  if (!global.prisma) {
-    throw new Error("PrismaClient is not initialized");
-  }
-  return global.prisma
+export function getPrismaClient({ DB }: { DB: D1Database }) {
+    let client = clients.get(DB);
+    if (!client) {
+        client = new PrismaClient({ adapter: new PrismaD1(DB) });
+        clients.set(DB, client);
+    }
+    return client;
 }

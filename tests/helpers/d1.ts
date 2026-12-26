@@ -9,6 +9,10 @@ export function createTestDatabase() {
     for (const file of readdirSync(directory).filter(f => f.endsWith('.sql')).sort()) {
         sqlite.exec(readFileSync(`${directory}/${file}`, 'utf8'));
     }
+    return wrapTestDatabase(sqlite);
+}
+
+export function wrapTestDatabase(sqlite: DatabaseSync) {
     function prepare(sql: string) {
         let args: SQLInputValue[] = [];
         const execute = () => {

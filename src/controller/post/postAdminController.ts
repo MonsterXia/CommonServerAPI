@@ -17,7 +17,7 @@ import { createServiceHandler, createValidatedHandler } from '@/controller/handl
 class PostAdminController {
     public static checkEmailAvailability = createValidatedHandler(
         postAdminEmailParser,
-        (_c, data) => checkPostAdminEmailAvailabilityService(data.email),
+        (c, data) => checkPostAdminEmailAvailabilityService(c, data.email),
         'Check Post administrator email failed',
     );
 
@@ -29,7 +29,7 @@ class PostAdminController {
 
     public static validateRegistration = createValidatedHandler(
         postAdminValidationParser,
-        (_c, data) => validatePostAdminRegistrationService(data),
+        validatePostAdminRegistrationService,
         'Validate Post administrator registration failed',
     );
 

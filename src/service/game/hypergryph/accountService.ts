@@ -9,7 +9,7 @@ import { normalizeGameOverview } from './skIsland/overview';
 
 const publicAccount = { phone: true, userId: true, createdAt: true, updatedAt: true } as const;
 async function owner(c: Context) {
-    return getPrismaClient().user.findUnique({ where: { username: c.get('user').username }, select: { id: true } });
+    return getPrismaClient(c.env).user.findUnique({ where: { username: c.get('user').username }, select: { id: true } });
 }
 export async function bindHypergryphAccount(c: Context, data: unknown) {
     if (!data || typeof data !== 'object') return result(false, 'Invalid account request', null, null, 400);
@@ -21,7 +21,7 @@ export async function bindHypergryphAccount(c: Context, data: unknown) {
     }
     const user = await owner(c);
     if (!user) return result(false, 'User not found', null, null, 404);
-    const db = getPrismaClient();
+    const db = getPrismaClient(c.env);
     const current = await db.hypergryphAccount.findUnique({ where: { userId: user.id } });
     if (current && current.phone !== input.phone) return result(false, 'Unbind the current account first', null, null, 409);
     const existing = await db.hypergryphAccount.findUnique({ where: { phone: input.phone } });
@@ -43,13 +43,13 @@ export async function bindHypergryphAccount(c: Context, data: unknown) {
 export async function unbindHypergryphAccount(c: Context) {
     const user = await owner(c);
     if (!user) return result(false, 'User not found', null, null, 404);
-    await getPrismaClient().hypergryphAccount.deleteMany({ where: { userId: user.id } });
+    await getPrismaClient(c.env).hypergryphAccount.deleteMany({ where: { userId: user.id } });
     return result(true, 'Account unbound', null, null, 200);
 }
 async function getBoundGameContext(c: Context) {
     const user = await owner(c);
     if (!user) return result(false, 'User not found', null, null, 404);
-    const account = await getPrismaClient().hypergryphAccount.findUnique({ where: { userId: user.id } });
+    const account = await getPrismaClient(c.env).hypergryphAccount.findUnique({ where: { userId: user.id } });
     if (!account) return result(false, 'Bind a Hypergryph account first', null, null, 409);
     const oauth = await fetchHypergryphOauthToken({ token: account.token });
     if (!oauth.success || !oauth.data) return result(false, 'Hypergryph session expired; sign in to the linked account again', null, null, 502);
