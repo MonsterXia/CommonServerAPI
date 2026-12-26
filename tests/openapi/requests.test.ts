@@ -254,8 +254,56 @@ describe('OpenAPI request boundary', () => {
         expect(envelope(checkInResult, 207).safeParse(await response.json()).success).toBe(true);
         expect(getBoundGames).toHaveBeenCalledWith(expect.anything(), true, undefined);
     });
+    it.each([undefined, '', '{}'])('checks all roles for an absent or empty JSON body %j', async body => {
+        vi.mocked(getCurrentUser).mockResolvedValue({ username: 'test-user' });
+        vi.mocked(getBoundGames).mockResolvedValue({ success: true, message: 'OK', data: null, httpStatus: 200 });
+        const response = await router.request('/game/hypergryph/account/check-in', {
+            method: 'POST', headers: { 'Content-Type': 'application/json; charset=utf-8' }, body,
+        });
+        expect(response.status).toBe(200);
+        expect(await response.json()).toMatchObject({ httpStatus: 200 });
+        expect(response.headers.get('Cache-Control')).toBe('private, no-store');
+        expect(getBoundGames).toHaveBeenCalledWith(expect.anything(), true, undefined);
+    });
+
+    it('keeps oversized check-in responses private before auth', async () => {
+        const response = await post('/game/hypergryph/account/check-in', { roles: ['x'.repeat(65536)] });
+        expect(response.status).toBe(413);
+        expect(await response.json()).toMatchObject({ httpStatus: 413 });
+        expect(response.headers.get('Cache-Control')).toBe('private, no-store');
+        expect(getBoundGames).not.toHaveBeenCalled();
+    });
+
+    it.each(['overview', 'check-in'])('keeps %s upstream errors private', async operation => {
+        vi.mocked(getCurrentUser).mockResolvedValue({ username: 'test-user' });
+        const response = { success: false, message: 'Unavailable', httpStatus: 502, data: null } as const;
+        vi.mocked(getBoundGameOverview).mockResolvedValue(response);
+        vi.mocked(getBoundGames).mockResolvedValue(response);
+        const result = operation === 'overview'
+            ? await router.request('/game/hypergryph/account/overview?appCode=arknights&uid=1&gameId=2')
+            : await post('/game/hypergryph/account/check-in', {});
+        expect(result.status).toBe(502);
+        expect(await result.json()).toMatchObject({ httpStatus: 502 });
+        expect(result.headers.get('Cache-Control')).toBe('private, no-store');
+    });
+
+    it.each(['overview', 'check-in'])('protects %s error responses before auth and validation', async operation => {
+        const url = '/game/hypergryph/account/' + operation;
+        const call = () => operation === 'overview' ? router.request(url) : post(url, { roles: [] });
+        const unauthorized = await call();
+        expect(unauthorized.status).toBe(401);
+        expect(unauthorized.headers.get('Cache-Control')).toBe('private, no-store');
+        vi.mocked(getCurrentUser).mockResolvedValue({ username: 'test-user' });
+        const invalid = await call();
+        expect(invalid.status).toBe(400);
+        expect(invalid.headers.get('Cache-Control')).toBe('private, no-store');
+    });
+
     it.each([
         ['application/json', '{'],
+        ['application/json', '   '],
+        ['application/json', '{"role":[]}'],
+        ['application/json', '{"unexpected":true}'],
         ['application/json', 'null'],
         ['application/json', '{"roles":[]}'],
         ['application/json', '{"roles":[{"appCode":"endfield","uid":"x"}]}'],
@@ -265,6 +313,8 @@ describe('OpenAPI request boundary', () => {
         vi.mocked(getBoundGames).mockClear();
         const response = await router.request('/game/hypergryph/account/check-in', {method:'POST',headers:{'Content-Type':contentType},body});
         expect(response.status).toBe(contentType === 'text/plain' ? 415 : 400);
+        expect(response.headers.get('Cache-Control')).toBe('private, no-store');
+        expect(await response.json()).toMatchObject({ httpStatus: response.status });
         expect(getBoundGames).not.toHaveBeenCalled();
     });
 

@@ -1,5 +1,6 @@
 import type { OverviewMetric, OverviewSection } from '@/model/game/hypergraph/skIsland/overview';
 import { artworkUrl } from './artwork';
+import { normalizeGloryRoad } from './gloryRoad';
 
 type Obj = Record<string, unknown>;
 const obj = (value: unknown): Obj => value !== null && typeof value === 'object' && !Array.isArray(value) ? value as Obj : {};
@@ -38,7 +39,7 @@ const exploration = [
 ] as const;
 
 /** Select additional display fields from data.detail; never serialize raw records. */
-export function normalizeEndfieldDetails(raw: unknown): { metrics: OverviewMetric[]; sections: OverviewSection[] } {
+export function normalizeEndfieldDetails(raw: unknown, gloryRoad = normalizeGloryRoad(obj(raw))): { metrics: OverviewMetric[]; sections: OverviewSection[] } {
     const detail = obj(raw);
     const metrics: OverviewMetric[] = [];
     const sections: OverviewSection[] = [];
@@ -142,14 +143,9 @@ export function normalizeEndfieldDetails(raw: unknown): { metrics: OverviewMetri
         metrics.push({ key: 'seekSuspicion', group: 'daily', current: current !== null && total !== null ? Math.min(current, total) : current, total });
     }
 
-    const medals = rows(obj(detail.achieve).achieveMedals);
-    if (medals) {
-        const tiers = medals.map(value => {
-            const medal = obj(value), level = num(medal.level), initial = num(obj(medal.achievementData).initLevel);
-            return level !== null && initial !== null ? level + initial - 1 : null;
-        });
-        for (const tier of [1, 2, 3]) {
-            metrics.push({ key: `medalLevel${tier}`, group: 'collection', current: tiers.some(value => value === null) ? null : tiers.filter(value => value === tier).length, total: null });
+    if (gloryRoad?.medals) {
+        for (const tier of gloryRoad.tiers) {
+            metrics.push({ key: `medalLevel${tier.level}`, group: 'collection', current: tier.count, total: null });
         }
     }
 

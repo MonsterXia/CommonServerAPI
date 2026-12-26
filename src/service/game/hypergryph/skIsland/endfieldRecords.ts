@@ -13,8 +13,8 @@ export function endfieldChallengeNormalizer(detail: Obj) {
   const avatars = new Map<string, string | null>();
   for (const raw of list(detail.chars) ?? []) {
     const c = obj(raw), data = obj(c.charData), name = text(data.name);
-    if (!name) continue;
-    for (const id of [text(c.id), text(data.id)]) if (id) names.set(id, name);
+    if (name) for (const id of [text(c.id), text(data.id)]) if (id) names.set(id, name);
+    // Even an unnamed profile makes a shared avatar ambiguous.
     for (const url of new Set([artworkUrl(data.avatarSqUrl), artworkUrl(data.avatarRtUrl)])) if (url) avatars.set(url, avatars.has(url) ? null : name);
   }
   const difficulty = (raw: unknown, key: WarEchoesDifficulty['difficulty']): WarEchoesDifficulty => {

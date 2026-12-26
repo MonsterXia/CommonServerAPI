@@ -211,8 +211,9 @@ export function normalizeArknightsDetails(detail: unknown, currentTs: number): A
             const row = obj(value), id = text(row.id);
             if (!id) continue;
             const record = obj(row.record), played = typeof record.played === 'boolean' ? record.played : null;
-            const difficulty = ['NORMAL', 'TEAM', 'EX', 'SP'].includes(String(record.difficulty))
-                ? record.difficulty as 'NORMAL' | 'TEAM' | 'EX' | 'SP' : null;
+            const rawDifficulty = record.difficulty;
+            const difficulty = rawDifficulty === 'NORMAL' || rawDifficulty === 'TEAM' || rawDifficulty === 'EX' || rawDifficulty === 'SP'
+                ? rawDifficulty : null;
             const edition = /^act(\d+)bossrush$/.exec(id)?.[1]?.padStart(2, '0') ?? null;
             items.unshift({ ...item({}), id, name: null, artworkUrl: artworkUrl(row.picUrl), bossRush: {
                 edition, played, difficulty: played === true ? difficulty : null,

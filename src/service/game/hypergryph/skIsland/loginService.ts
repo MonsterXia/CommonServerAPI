@@ -1,3 +1,4 @@
+import { gameAccount, sklandCred, sklandIdentity } from '@/openapi/schemas';
 import {
     skLandCredValidateAPI,
     skLandGameAccountsAPI,
@@ -85,7 +86,7 @@ export const fetchSkLandCred = async (data: SkLandGetCredRequestPayload): Promis
             return buildStandardServerResponse(
                 true,
                 'Get cred successfully',
-                res.data,
+                sklandCred.parse(res.data),
                 null,
                 businessStatusCode.OK
             )
@@ -94,16 +95,16 @@ export const fetchSkLandCred = async (data: SkLandGetCredRequestPayload): Promis
                 false,
                 'SKLand Get Cred Failed',
                 null,
-                res.message,
+                'Upstream request failed',
                 businessStatusCode.INTERNAL_SERVER_ERROR
             )
         }
-    } catch (e) {
+    } catch {
         return buildStandardServerResponse(
             false,
             'SKLand Get Cred Error',
             null,
-            e instanceof Error ? e.message : 'Unknown error',
+            'Upstream request failed',
             businessStatusCode.INTERNAL_SERVER_ERROR
         )
     }
@@ -118,7 +119,7 @@ export const fetchSkLandCredValidate = async (
             return buildStandardServerResponse(
                 true,
                 'Get cred successfully',
-                res.data,
+                sklandIdentity.parse(res.data),
                 null,
                 businessStatusCode.OK
             )
@@ -127,19 +128,25 @@ export const fetchSkLandCredValidate = async (
                 false,
                 'SKLand Cred Validate Failed',
                 null,
-                res.message,
+                'Upstream request failed',
                 businessStatusCode.INTERNAL_SERVER_ERROR
             )
         }
-    } catch (e) {
+    } catch {
         return buildStandardServerResponse(
             false,
             'SKLand Cred Validate Error',
             null,
-            e instanceof Error ? e.message : 'Unknown error',
+            'Upstream request failed',
             businessStatusCode.INTERNAL_SERVER_ERROR
         )
     }
+}
+
+// Accept only lossless numeric identifiers. Null, fractions and unsafe integers
+// must never become role selectors such as "null" or rounded account IDs.
+function roleId(value: unknown) {
+    return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? String(value) : value;
 }
 
 export const fetchSkLandGameAccounts = async (
@@ -176,7 +183,10 @@ export const fetchSkLandGameAccounts = async (
             return buildStandardServerResponse(
                 true,
                 'Get game accounts successfully',
-                simpleAccounts,
+                simpleAccounts.map(account => gameAccount.parse({
+                    ...account, uid: roleId(account.uid), gameId: roleId(account.gameId),
+                    serverName: typeof account.serverName === 'string' ? account.serverName : undefined,
+                })),
                 null,
                 businessStatusCode.OK
             )
@@ -185,16 +195,16 @@ export const fetchSkLandGameAccounts = async (
                 false,
                 'SKLand Game Accounts Failed',
                 null,
-                res.message,
+                'Upstream request failed',
                 businessStatusCode.INTERNAL_SERVER_ERROR
             )
         }
-    } catch (e) {
+    } catch {
         return buildStandardServerResponse(
             false,
             'SKLand Game Accounts Error',
             null,
-            e instanceof Error ? e.message : 'Unknown error',
+            'Upstream request failed',
             businessStatusCode.INTERNAL_SERVER_ERROR
         )
     }
